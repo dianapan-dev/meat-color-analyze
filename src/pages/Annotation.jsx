@@ -11,12 +11,157 @@ function sortByAngle(points) {
   )
 }
 
-function Annotation({ user, onLogout }) {
+function dataUrlToBlob(dataUrl) {
+  const arr = dataUrl.split(',')
+  const mime = arr[0].match(/:(.*?);/)[1]
+  const bstr = atob(arr[1])
+  let n = bstr.length
+  const u8arr = new Uint8Array(n)
+  while (n--) u8arr[n] = bstr.charCodeAt(n)
+  return new Blob([u8arr], { type: mime })
+}
+
+async function renderMarkedImageBlob(src, points, markSide, opacity, canvasW, canvasH, matrixData) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const W = canvas.width
+      const H = canvas.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+
+      if (points.length >= 2) {
+        const { x_min, x_max, y_min, y_max } = matrixData
+        const hull = sortByAngle(points)
+
+        function pixelToCanvasCoord(r, g, b) {
+          const redness = r - g
+          const darkness = 255 - r
+          const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
+          const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
+          return { cx, cy }
+        }
+
+        function pointInPolygon(cx, cy) {
+          let inside = false
+          for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+            const xi = hull[i].x, yi = hull[i].y
+            const xj = hull[j].x, yj = hull[j].y
+            const intersect = ((yi > cy) !== (yj > cy)) &&
+              (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
+            if (intersect) inside = !inside
+          }
+          return inside
+        }
+
+        const imageData = ctx.getImageData(0, 0, W, H)
+        const data = imageData.data
+        for (let py = 0; py < H; py++) {
+          for (let px = 0; px < W; px++) {
+            const idx = (py * W + px) * 4
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+            if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
+            const { cx, cy } = pixelToCanvasCoord(r, g, b)
+            const inside = pointInPolygon(cx, cy)
+            const onMarkedSide = markSide === 'above' ? inside : !inside
+            if (onMarkedSide) {
+              const alpha = opacity / 100
+              data[idx]     = Math.round(r * (1 - alpha))
+              data[idx + 1] = Math.round(g * (1 - alpha) + 200 * alpha)
+              data[idx + 2] = Math.round(b * (1 - alpha))
+            }
+          }
+        }
+        ctx.putImageData(imageData, 0, 0)
+      }
+
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92)
+    }
+    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
+    img.src = src
+  })
+}
+
+async function renderBinaryMaskBlob(src, points, markSide, canvasW, canvasH, matrixData) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const W = canvas.width
+      const H = canvas.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+
+      const { x_min, x_max, y_min, y_max } = matrixData
+      const hull = sortByAngle(points)
+
+      function pixelToCanvasCoord(r, g, b) {
+        const redness = r - g
+        const darkness = 255 - r
+        const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
+        const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
+        return { cx, cy }
+      }
+
+      function pointInPolygon(cx, cy) {
+        let inside = false
+        for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+          const xi = hull[i].x, yi = hull[i].y
+          const xj = hull[j].x, yj = hull[j].y
+          const intersect = ((yi > cy) !== (yj > cy)) &&
+            (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
+          if (intersect) inside = !inside
+        }
+        return inside
+      }
+
+      const imageData = ctx.getImageData(0, 0, W, H)
+      const data = imageData.data
+
+      for (let py = 0; py < H; py++) {
+        for (let px = 0; px < W; px++) {
+          const idx = (py * W + px) * 4
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+
+          // Black background pixels stay black
+          if (a < 10 || (r < 15 && g < 15 && b < 15)) {
+            data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0
+            continue
+          }
+
+          const { cx, cy } = pixelToCanvasCoord(r, g, b)
+          const inside = pointInPolygon(cx, cy)
+          const onMarkedSide = markSide === 'above' ? inside : !inside
+
+          // White = marked (discolored), Black = unmarked
+          if (onMarkedSide) {
+            data[idx] = 255; data[idx + 1] = 255; data[idx + 2] = 255
+          } else {
+            data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0
+          }
+        }
+      }
+
+      ctx.putImageData(imageData, 0, 0)
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92)
+    }
+    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
+    img.src = src
+  })
+}
+
+function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   const [imageIndex, setImageIndex] = useState(0)
   const [points, setPoints] = useState([])
   const [markSide, setMarkSide] = useState('above')
   const [opacity, setOpacity] = useState(55)
   const [currentImage, setCurrentImage] = useState(null)
+  const [calibratedImage, setCalibratedImage] = useState(null)
   const [imageError, setImageError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [loadedAnnotation, setLoadedAnnotation] = useState(null)
@@ -34,11 +179,10 @@ function Annotation({ user, onLogout }) {
   const CANVAS_W = Math.round(CARD_W * 0.45)
   const CANVAS_H = Math.min(TOTAL_IMAGE_H, Math.round(CANVAS_W * 0.75))
 
-  // Load image and annotation ONLY when imageIndex or user changes
   useEffect(() => {
     const url = getImageUrl(imageIndex)
-    console.log('Loading image from:', url)
     setCurrentImage(url)
+    setCalibratedImage(null)
     setImageError(false)
     setPoints([])
     setLoadedAnnotation(null)
@@ -54,8 +198,6 @@ function Annotation({ user, onLogout }) {
           .limit(1)
           .single()
 
-        console.log('Loaded annotation:', data, 'Error:', error)
-
         if (data && !error) {
           const { x_min, x_max, y_min, y_max } = MATRIX_DATA
           const canvasPoints = data.points.map(p => ({
@@ -67,14 +209,13 @@ function Annotation({ user, onLogout }) {
           setOpacity(data.opacity)
           setLoadedAnnotation(data)
         }
-      } catch (err) {
-        console.log('No saved annotation for image', imageIndex, err)
+      } catch {
+        // No saved annotation for this image
       }
     }
     loadAnnotation()
-  }, [imageIndex, user]) // NO CANVAS_W/CANVAS_H here — prevents reload on resize
+  }, [imageIndex, user])
 
-  // Rescale existing points when canvas size changes due to window resize
   useEffect(() => {
     if (loadedAnnotation && loadedAnnotation.points && loadedAnnotation.points.length > 0) {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
@@ -84,7 +225,49 @@ function Annotation({ user, onLogout }) {
       }))
       setPoints(canvasPoints)
     }
-  }, [CANVAS_W, CANVAS_H]) // ONLY triggers on resize
+  }, [CANVAS_W, CANVAS_H])
+
+  useEffect(() => {
+    if (!currentImage || imageError) return
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const data = imageData.data
+      const { redGain, greenGain, blueGain, saturation, brightness, contrast } = calibration || {
+        redGain: 0, greenGain: 0, blueGain: 0,
+        saturation: 100, brightness: 100, contrast: 100
+      }
+      for (let i = 0; i < data.length; i += 4) {
+        let r = data[i], g = data[i + 1], b = data[i + 2]
+        r = r * (brightness / 100)
+        g = g * (brightness / 100)
+        b = b * (brightness / 100)
+        const factor = contrast / 100
+        r = (r - 128) * factor + 128
+        g = (g - 128) * factor + 128
+        b = (b - 128) * factor + 128
+        const avg = (r + g + b) / 3
+        const sat = saturation / 100
+        r = avg + (r - avg) * sat
+        g = avg + (g - avg) * sat
+        b = avg + (b - avg) * sat
+        r = Math.min(255, Math.max(0, Math.round(r + redGain)))
+        g = Math.min(255, Math.max(0, Math.round(g + greenGain)))
+        b = Math.min(255, Math.max(0, Math.round(b + blueGain)))
+        data[i] = r; data[i + 1] = g; data[i + 2] = b
+      }
+      ctx.putImageData(imageData, 0, 0)
+      setCalibratedImage(canvas.toDataURL('image/jpeg'))
+    }
+    img.onerror = () => setImageError(true)
+    img.src = currentImage
+  }, [currentImage, calibration, imageError])
 
   useEffect(() => {
     const handleResize = () => setWindowWidth(window.innerWidth)
@@ -102,10 +285,7 @@ function Annotation({ user, onLogout }) {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         ctx.fillStyle = data[r][c]
-        ctx.fillRect(
-          Math.floor(c * cellW), Math.floor(r * cellH),
-          Math.ceil(cellW) + 1, Math.ceil(cellH) + 1
-        )
+        ctx.fillRect(Math.floor(c * cellW), Math.floor(r * cellH), Math.ceil(cellW) + 1, Math.ceil(cellH) + 1)
       }
     }
   }, [CANVAS_W, CANVAS_H])
@@ -118,7 +298,6 @@ function Annotation({ user, onLogout }) {
 
     if (points.length > 1) {
       const hull = sortByAngle(points)
-
       if (markSide === 'above') {
         ctx.save()
         ctx.beginPath()
@@ -141,7 +320,6 @@ function Annotation({ user, onLogout }) {
         ctx.fill()
         ctx.restore()
       }
-
       ctx.beginPath()
       ctx.moveTo(hull[0].x, hull[0].y)
       for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i].x, hull[i].y)
@@ -167,41 +345,23 @@ function Annotation({ user, onLogout }) {
       const { cx, cy, r, g, b, redness, darkness, outOfRange } = hoverPos
       const clampedCx = Math.max(0, Math.min(CANVAS_W, cx))
       const clampedCy = Math.max(0, Math.min(CANVAS_H, cy))
-
       ctx.save()
       ctx.setLineDash([4, 3])
       ctx.strokeStyle = outOfRange ? 'rgba(255,255,0,0.9)' : 'rgba(255,255,255,0.9)'
       ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(clampedCx, 0)
-      ctx.lineTo(clampedCx, CANVAS_H)
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.moveTo(0, clampedCy)
-      ctx.lineTo(CANVAS_W, clampedCy)
-      ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(clampedCx, 0); ctx.lineTo(clampedCx, CANVAS_H); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(0, clampedCy); ctx.lineTo(CANVAS_W, clampedCy); ctx.stroke()
       ctx.setLineDash([])
-
-      ctx.beginPath()
-      ctx.arc(clampedCx, clampedCy, 7, 0, Math.PI * 2)
-      ctx.strokeStyle = outOfRange ? '#ffff00' : '#ffffff'
-      ctx.lineWidth = 2
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.arc(clampedCx, clampedCy, 2, 0, Math.PI * 2)
-      ctx.fillStyle = outOfRange ? '#ffff00' : '#ffffff'
-      ctx.fill()
-
+      ctx.beginPath(); ctx.arc(clampedCx, clampedCy, 7, 0, Math.PI * 2)
+      ctx.strokeStyle = outOfRange ? '#ffff00' : '#ffffff'; ctx.lineWidth = 2; ctx.stroke()
+      ctx.beginPath(); ctx.arc(clampedCx, clampedCy, 2, 0, Math.PI * 2)
+      ctx.fillStyle = outOfRange ? '#ffff00' : '#ffffff'; ctx.fill()
       const tooltipX = clampedCx + 10 > CANVAS_W - 170 ? clampedCx - 170 : clampedCx + 10
       const tooltipY = Math.max(4, clampedCy - 65)
       ctx.fillStyle = outOfRange ? 'rgba(80,60,0,0.85)' : 'rgba(0,0,0,0.78)'
-      ctx.beginPath()
-      ctx.roundRect(tooltipX, tooltipY, 165, 65, 4)
-      ctx.fill()
+      ctx.beginPath(); ctx.roundRect(tooltipX, tooltipY, 165, 65, 4); ctx.fill()
       ctx.fillStyle = outOfRange ? '#ffff88' : '#ffffff'
-      ctx.font = '12px monospace'
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'top'
+      ctx.font = '12px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'
       ctx.fillText(`RGB: (${r}, ${g}, ${b})`, tooltipX + 8, tooltipY + 8)
       ctx.fillText(`Redness:  ${redness}`, tooltipX + 8, tooltipY + 26)
       ctx.fillText(`Darkness: ${darkness}${outOfRange ? ' ⚠' : ''}`, tooltipX + 8, tooltipY + 44)
@@ -279,24 +439,28 @@ function Annotation({ user, onLogout }) {
       return
     }
     setSaving(true)
+
+    const currentCalibratedImage = calibratedImage
+    const currentPoints = [...points]
+    const currentMarkSide = markSide
+    const currentOpacity = opacity
+    const currentImageIndex = imageIndex
+
     try {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
-
-      // Convert canvas pixels → data space before saving
-      const dataPoints = points.map(p => ({
+      const dataPoints = currentPoints.map(p => ({
         redness:  x_min + (p.x / CANVAS_W) * (x_max - x_min),
         darkness: y_max  - (p.y / CANVAS_H) * (y_max - y_min),
       }))
 
       const annotationData = {
         user_name: user,
-        image_index: imageIndex,
+        image_index: currentImageIndex,
         points: dataPoints,
-        mark_side: markSide,
-        opacity: opacity,
+        mark_side: currentMarkSide,
+        opacity: currentOpacity,
         updated_at: new Date().toISOString(),
       }
-      console.log('Saving annotation:', annotationData)
 
       let result
       if (loadedAnnotation) {
@@ -314,20 +478,56 @@ function Annotation({ user, onLogout }) {
           .single()
       }
 
-      console.log('Save result:', result.data, 'Error:', result.error)
-
       if (result.error) {
         alert('Save failed: ' + result.error.message)
         setSaving(false)
         return
       }
 
+      // Upload original (calibrated) image
+      if (currentCalibratedImage) {
+        try {
+          const originalBlob = dataUrlToBlob(currentCalibratedImage)
+          const originalFileName = `${user}_image${currentImageIndex + 1}_original.jpg`
+          await supabase.storage
+            .from('marked-images')
+            .upload(originalFileName, originalBlob, { upsert: true, contentType: 'image/jpeg' })
+        } catch (err) {}
+      }
+
+      // Upload green masked image
+      if (currentCalibratedImage && currentPoints.length >= 2) {
+        try {
+          const markedBlob = await renderMarkedImageBlob(
+            currentCalibratedImage, currentPoints, currentMarkSide,
+            currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
+          )
+          const markedFileName = `${user}_image${currentImageIndex + 1}_marked.jpg`
+          await supabase.storage
+            .from('marked-images')
+            .upload(markedFileName, markedBlob, { upsert: true, contentType: 'image/jpeg' })
+        } catch (err) {}
+      }
+
+      // Upload binary mask (black and white)
+      if (currentCalibratedImage && currentPoints.length >= 2) {
+        try {
+          const binaryBlob = await renderBinaryMaskBlob(
+            currentCalibratedImage, currentPoints, currentMarkSide,
+            CANVAS_W, CANVAS_H, MATRIX_DATA
+          )
+          const binaryFileName = `${user}_image${currentImageIndex + 1}_binary.jpg`
+          await supabase.storage
+            .from('marked-images')
+            .upload(binaryFileName, binaryBlob, { upsert: true, contentType: 'image/jpeg' })
+        } catch (err) {}
+      }
+
       setLoadedAnnotation(result.data)
-      alert(`Image ${imageIndex + 1} saved successfully!`)
+      alert(`Image ${currentImageIndex + 1} saved successfully!`)
       setPoints([])
-      if (imageIndex < totalImages - 1) setImageIndex(imageIndex + 1)
+      if (currentImageIndex < totalImages - 1) setImageIndex(currentImageIndex + 1)
     } catch (err) {
-      console.log('Exception:', err)
       alert('Error saving: ' + err.message)
     }
     setSaving(false)
@@ -343,6 +543,7 @@ function Annotation({ user, onLogout }) {
         <h1 style={{ fontSize: '22px', fontWeight: 'bold', margin: 0 }}>Meat Color Analyzer</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ fontSize: '16px', color: '#444' }}>{user}</span>
+          <button onClick={onRecalibrate} style={{ padding: '10px 20px', border: '1px solid #2d6a4f', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px', color: '#2d6a4f' }}>Recalibrate</button>
           <button onClick={onLogout} style={{ padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}>Logout</button>
         </div>
       </div>
@@ -370,25 +571,18 @@ function Annotation({ user, onLogout }) {
                 ? <p style={{ color: '#888', fontSize: '14px', textAlign: 'center', padding: '8px' }}>
                     Image not found.<br/>Upload {imageIndex + 1}.jpg to Supabase.
                   </p>
-                : currentImage
-                  ? <img
-                      id="original-img"
-                      src={currentImage}
-                      alt="original"
+                : calibratedImage
+                  ? <img id="original-img" src={calibratedImage} alt="original"
                       style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'crosshair' }}
-                      crossOrigin="anonymous"
-                      onMouseMove={handleImageHover}
-                      onMouseLeave={handleImageLeave}
-                      onError={() => setImageError(true)}
-                    />
+                      onMouseMove={handleImageHover} onMouseLeave={handleImageLeave} />
                   : <p style={{ color: '#888', fontSize: '16px' }}>Loading...</p>
               }
             </div>
 
             <p style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px 0' }}>Marked result</p>
             <div style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              {currentImage && !imageError
-                ? <MarkedImage src={currentImage} points={points} markSide={markSide}
+              {calibratedImage && !imageError
+                ? <MarkedImage src={calibratedImage} points={points} markSide={markSide}
                     opacity={opacity} canvasW={CANVAS_W} canvasH={CANVAS_H} matrixData={MATRIX_DATA} />
                 : <p style={{ color: '#888', fontSize: '16px' }}>Will appear after marking</p>
               }
@@ -398,9 +592,8 @@ function Annotation({ user, onLogout }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ fontSize: '17px', color: '#444', marginBottom: '25px', lineHeight: '1.4' }}>
               Freshness matrix:<br/>
-              Right-bottom = fresh red meat, left-top = dark discoloration.<br/>
-              Click to add points anywhere. Drag freely. Polygon connects all dots.<br/>
-              <span style={{ fontSize: '14px', color: '#888' }}>⚠ Yellow crosshair = color outside matrix range</span>
+              Move your mouse in the original image to see the color scope to this image.<br/>
+              Click to add points in the matrix and drag freely to form polygon as discolored area.<br/>
             </p>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '34px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '10px', height: `${CANVAS_H}px`, flexShrink: 0 }}>
@@ -413,11 +606,9 @@ function Annotation({ user, onLogout }) {
                   <canvas ref={matrixRef} width={CANVAS_W} height={CANVAS_H}
                     style={{ position: 'absolute', top: 0, left: 0, borderRadius: '4px' }} />
                   <canvas ref={overlayRef} width={CANVAS_W} height={CANVAS_H}
-                    onMouseDown={handleMouseDown}
-                    onMouseUp={handleMouseUp}
+                    onMouseDown={handleMouseDown} onMouseUp={handleMouseUp}
                     style={{ position: 'absolute', top: 0, left: 0, borderRadius: '4px', border: '1px solid #ccc',
                       cursor: draggingIndex !== null ? 'grabbing' : 'crosshair' }} />
-
                   {yTicks.map(tick => {
                     const pct = 1 - (tick - y_min) / (y_max - y_min)
                     return (
@@ -451,13 +642,11 @@ function Annotation({ user, onLogout }) {
               : `${points.length} point${points.length > 1 ? 's' : ''} set. Marked pixels are ${markSide === 'above' ? 'inside' : 'outside'} the polygon.`}
           </p>
           <div style={{ display: 'flex', gap: '10px' }}>
-            <button
-              style={{ padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}
+            <button style={{ padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}
               onClick={handleClear}>Clear</button>
             <button
               style={{ padding: '10px 20px', border: 'none', borderRadius: '6px', backgroundColor: '#2d6a4f', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px', opacity: saving ? 0.7 : 1 }}
-              onClick={handleSaveNext}
-              disabled={saving}>
+              onClick={handleSaveNext} disabled={saving}>
               {saving ? 'Saving...' : 'Save and next'}
             </button>
           </div>
@@ -492,12 +681,14 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
-    const W = canvas.width
-    const H = canvas.height
     const img = new Image()
     img.onload = () => {
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const W = canvas.width
+      const H = canvas.height
       ctx.clearRect(0, 0, W, H)
-      ctx.drawImage(img, 0, 0, W, H)
+      ctx.drawImage(img, 0, 0)
       if (points.length < 2) return
       const { x_min, x_max, y_min, y_max } = matrixData
       const hull = sortByAngle(points)
@@ -542,12 +733,12 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
       }
       ctx.putImageData(imageData, 0, 0)
     }
-    img.crossOrigin = 'anonymous'
+    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
     img.src = src
   }, [src, points, markSide, opacity])
 
   return (
-    <canvas ref={canvasRef} width={600} height={400}
+    <canvas ref={canvasRef}
       style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
   )
 }

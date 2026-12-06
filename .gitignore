@@ -1,3 +1,6 @@
+# Environment variables
+.env
+
 # Large data files
 public/combined_meat_colors_gri_co.csv
 

@@ -31,7 +31,7 @@ function Login({ onLogin }) {
     <div style={styles.page}>
       <div style={styles.card}>
         <h1 style={styles.title}>Meat Color Analyzer</h1>
-        <p style={styles.version}>Version 0.2.19</p>
+        <p style={styles.version}>Version 0.1</p>
 
         <label style={styles.label}>Username</label>
         <input

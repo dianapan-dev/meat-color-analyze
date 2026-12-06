@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { supabase } from '../supabase'
 
 const PATCHES = [
   { name: 'White', color: '#f0f0f0', tip: 'Use this patch to set overall brightness. All RGB values should be equally high. If it looks yellowish, reduce Red gain.' },
@@ -27,6 +28,13 @@ const PATCHES = [
   { name: 'Dark skin', color: '#6a4a28', tip: 'Use this patch to calibrate dark skin tones. It should look like a warm dark brown. Increase Red slightly if it looks too gray or green.' },
 ]
 
+const VISIBLE_PATCHES = new Set([
+  'White', 'Neutral 8', 'Neutral 6.5', 'Neutral 5', 'Neutral 3.5', 'Black',
+  'Red', 'Purple', 'Dark skin'
+])
+
+const PATCH_SIZE = 170
+
 function hexToRgb(hex) {
   const num = parseInt(hex.slice(1), 16)
   return { r: (num >> 16) & 0xff, g: (num >> 8) & 0xff, b: num & 0xff }
@@ -51,20 +59,42 @@ function applyAdjustments(hex, redGain, greenGain, blueGain, saturation, brightn
   return `rgb(${r},${g},${b})`
 }
 
-function Calibration({ user, onContinue }) {
-  const [redGain, setRedGain] = useState(0)
-  const [greenGain, setGreenGain] = useState(0)
-  const [blueGain, setBlueGain] = useState(0)
-  const [saturation, setSaturation] = useState(100)
-  const [brightness, setBrightness] = useState(100)
-  const [contrast, setContrast] = useState(100)
-  const patchSize = 170
+function Calibration({ user, onLogout, onContinue, calibration }) {
+  const [redGain, setRedGain] = useState(calibration?.redGain ?? 0)
+  const [greenGain, setGreenGain] = useState(calibration?.greenGain ?? 0)
+  const [blueGain, setBlueGain] = useState(calibration?.blueGain ?? 0)
+  const [saturation, setSaturation] = useState(calibration?.saturation ?? 100)
+  const [brightness, setBrightness] = useState(calibration?.brightness ?? 100)
+  const [contrast, setContrast] = useState(calibration?.contrast ?? 100)
+  const [saving, setSaving] = useState(false)
   const [selectedPatch, setSelectedPatch] = useState(null)
 
   function handleReset() {
     setRedGain(0); setGreenGain(0); setBlueGain(0)
     setSaturation(100); setBrightness(100); setContrast(100)
-    setPatchSize(120); setSelectedPatch(null)
+    setSelectedPatch(null)
+  }
+
+  function handleContinue() {
+    onContinue({ redGain, greenGain, blueGain, saturation, brightness, contrast })
+  }
+
+  async function handleSaveAndContinue() {
+    setSaving(true)
+    try {
+      await supabase.from('calibrations').upsert({
+        user_name: user,
+        red_gain: redGain,
+        green_gain: greenGain,
+        blue_gain: blueGain,
+        saturation,
+        brightness,
+        contrast,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_name' })
+    } catch {}
+    setSaving(false)
+    onContinue({ redGain, greenGain, blueGain, saturation, brightness, contrast })
   }
 
   return (
@@ -73,7 +103,7 @@ function Calibration({ user, onContinue }) {
         <h1 style={styles.title}>Meat Color Analyzer</h1>
         <div style={styles.headerRight}>
           <span style={styles.username}>{user}</span>
-          <button style={{ ...styles.logoutBtn, fontWeight: 'bold', fontSize: '16px' }}>Logout</button>
+          <button onClick={onLogout} style={styles.logoutBtn}>Logout</button>
         </div>
       </div>
 
@@ -85,9 +115,14 @@ function Calibration({ user, onContinue }) {
             <p style={styles.savedNote}>Adjust the sliders to match your physical color card.</p>
           </div>
           <div style={styles.cardButtons}>
-            <button style={{ ...styles.outlineBtn, fontWeight: 'bold', fontSize: '16px' }} onClick={handleReset}>Reset</button>
-            <button style={{ ...styles.outlineBtn, fontSize: '16px' }} onClick={onContinue}>Continue</button>
-            <button style={{ ...styles.greenBtn, fontSize: '16px' }} onClick={onContinue}>Save and continue</button>
+            <button style={styles.outlineBtn} onClick={handleReset}>Reset</button>
+            <button style={styles.outlineBtn} onClick={handleContinue}>Continue</button>
+            <button
+              style={{ ...styles.greenBtn, opacity: saving ? 0.7 : 1 }}
+              onClick={handleSaveAndContinue}
+              disabled={saving}>
+              {saving ? 'Saving...' : 'Save and continue'}
+            </button>
           </div>
         </div>
 
@@ -95,35 +130,40 @@ function Calibration({ user, onContinue }) {
           <div style={{ flexShrink: 0 }}>
             <div style={{
               display: 'grid',
-              gridTemplateColumns: `repeat(4, ${patchSize}px)`,
+              gridTemplateColumns: `repeat(4, ${PATCH_SIZE}px)`,
               gap: '8px',
             }}>
-              {PATCHES.map((patch) => (
-                <div
-                  key={patch.name}
-                  onClick={() => setSelectedPatch(selectedPatch?.name === patch.name ? null : patch)}
-                  style={{
-                    width: `${patchSize}px`,
-                    height: `${patchSize * 0.6}px`,
-                    borderRadius: '4px',
-                    backgroundColor: applyAdjustments(patch.color, redGain, greenGain, blueGain, saturation, brightness, contrast),
-                    display: 'flex',
-                    alignItems: 'flex-end',
-                    padding: '6px',
-                    boxSizing: 'border-box',
-                    cursor: 'pointer',
-                    outline: selectedPatch?.name === patch.name ? '3px solid #2d6a4f' : 'none',
-                    outlineOffset: '2px',
-                  }}
-                >
-                  <span style={{ fontSize: '11px', color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.8)' }}>
-                    {patch.name}
-                  </span>
-                </div>
-              ))}
+              {PATCHES.map((patch) => {
+                const visible = VISIBLE_PATCHES.has(patch.name)
+                return (
+                  <div
+                    key={patch.name}
+                    onClick={() => visible && setSelectedPatch(selectedPatch?.name === patch.name ? null : patch)}
+                    style={{
+                      width: `${PATCH_SIZE}px`,
+                      height: `${PATCH_SIZE * 0.6}px`,
+                      borderRadius: '4px',
+                      backgroundColor: visible
+                        ? applyAdjustments(patch.color, redGain, greenGain, blueGain, saturation, brightness, contrast)
+                        : 'transparent',
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      padding: '6px',
+                      boxSizing: 'border-box',
+                      cursor: visible ? 'pointer' : 'default',
+                      outline: visible && selectedPatch?.name === patch.name ? '3px solid #2d6a4f' : 'none',
+                      outlineOffset: '2px',
+                      visibility: visible ? 'visible' : 'hidden',
+                    }}
+                  >
+                    <span style={{ fontSize: '11px', color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.8)' }}>
+                      {patch.name}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
 
-            {/* Tip box below the grid */}
             {selectedPatch && (
               <div style={styles.tipBox}>
                 <p style={styles.tipTitle}>{selectedPatch.name} adjustment tips</p>
@@ -168,7 +208,7 @@ const styles = {
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 32px', backgroundColor: '#fff', borderBottom: '1px solid #ddd' },
   title: { fontSize: '22px', fontWeight: 'bold', margin: 0 },
   headerRight: { display: 'flex', alignItems: 'center', gap: '12px' },
-  username: { fontSize: '14px', color: '#444' },
+  username: { fontSize: '16px', color: '#444' },
   logoutBtn: { padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' },
   card: { margin: '24px', backgroundColor: '#fff', borderRadius: '12px', padding: '24px', border: '1px solid #ddd' },
   cardHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' },
@@ -176,16 +216,16 @@ const styles = {
   stepDesc: { fontSize: '16px', color: '#444', margin: '0 0 4px 0' },
   savedNote: { fontSize: '16px', fontWeight: 'bold', color: '#333', margin: 0 },
   cardButtons: { display: 'flex', gap: '10px', flexShrink: 0 },
-  outlineBtn: { padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '17px' },
-  greenBtn: { padding: '10px 20px', border: 'none', borderRadius: '6px', backgroundColor: '#2d6a4f', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '17px' },
+  outlineBtn: { padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' },
+  greenBtn: { padding: '10px 20px', border: 'none', borderRadius: '6px', backgroundColor: '#2d6a4f', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' },
   body: { display: 'flex', gap: '32px', alignItems: 'flex-start' },
   sliders: { flex: 1, display: 'flex', flexDirection: 'column', gap: '64px', justifyContent: 'center' },
   sliderRow: { display: 'flex', alignItems: 'center', gap: '16px' },
   sliderLabel: { width: '130px', fontSize: '17px' },
   slider: { flex: 1, accentColor: '#8b2020', height: '8px' },
   sliderValue: { width: '44px', textAlign: 'right', fontSize: '17px' },
-  tipBox: { marginTop: '12px', backgroundColor: '#f9f9f9', border: '1px solid #ddd', borderRadius: '8px', padding: '18px', maxWidth: `${4 * 164 + 3 * 4}px` },
-  tipBoxEmpty: { marginTop: '12px', backgroundColor: '#f9f9f9', border: '1px dashed #ccc', borderRadius: '8px', padding: '18px', maxWidth: `${4 * 164 + 3 * 4}px` },
+  tipBox: { marginTop: '12px', backgroundColor: '#f9f9f9', border: '1px solid #ddd', borderRadius: '8px', padding: '18px', maxWidth: '668px' },
+  tipBoxEmpty: { marginTop: '12px', backgroundColor: '#f9f9f9', border: '1px dashed #ccc', borderRadius: '8px', padding: '18px', maxWidth: '668px' },
   tipTitle: { fontSize: '18px', fontWeight: 'bold', margin: '0 0 8px 0' },
   tipText: { fontSize: '16px', color: '#555', margin: 0, lineHeight: '1.5' },
 }
