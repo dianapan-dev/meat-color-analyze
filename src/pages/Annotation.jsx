@@ -461,6 +461,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         mark_side: currentMarkSide,
         opacity: currentOpacity,
         updated_at: new Date().toISOString(),
+        local_time: now.toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
       }
 
       let result
