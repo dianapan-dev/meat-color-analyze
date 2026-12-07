@@ -21,7 +21,6 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([u8arr], { type: mime })
 }
 
-// Load image from URL into HTMLImageElement
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -32,7 +31,6 @@ function loadImage(src) {
   })
 }
 
-// Apply calibration to a loaded image, return data URL
 function applyCalibrationToImg(img, calibration) {
   const canvas = document.createElement('canvas')
   canvas.width = img.naturalWidth
@@ -68,7 +66,6 @@ function applyCalibrationToImg(img, calibration) {
   return canvas.toDataURL('image/jpeg', 0.92)
 }
 
-// Apply green mask to a loaded image, return data URL
 function applyGreenMaskToImg(img, points, markSide, opacity, canvasW, canvasH, matrixData) {
   const canvas = document.createElement('canvas')
   canvas.width = img.naturalWidth
@@ -121,7 +118,6 @@ function applyGreenMaskToImg(img, points, markSide, opacity, canvasW, canvasH, m
   return canvas.toDataURL('image/jpeg', 0.92)
 }
 
-// Apply binary mask to a loaded image, return data URL
 function applyBinaryMaskToImg(img, points, markSide, canvasW, canvasH, matrixData) {
   const canvas = document.createElement('canvas')
   canvas.width = img.naturalWidth
@@ -204,7 +200,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   const CANVAS_W = Math.round(CARD_W * 0.45)
   const CANVAS_H = Math.min(TOTAL_IMAGE_H, Math.round(CANVAS_W * 0.75))
 
-  // Load image and annotation ONLY when imageIndex or user changes
   useEffect(() => {
     const url = getImageUrl(imageIndex)
     setCurrentImage(url)
@@ -241,7 +236,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     loadAnnotation()
   }, [imageIndex, user])
 
-  // Rescale points when canvas resizes (window resize only, not image change)
   useEffect(() => {
     if (loadedAnnotation && loadedAnnotation.points && loadedAnnotation.points.length > 0) {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
@@ -253,8 +247,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
   }, [CANVAS_W, CANVAS_H])
 
-  // Apply calibration to display image only
-  // The matrix is drawn from MATRIX_DATA and is NEVER affected by calibration
+  // Apply calibration for display only — matrix is NOT affected
   useEffect(() => {
     if (!currentImage || imageError) return
     const img = new Image()
@@ -272,7 +265,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Draw matrix from MATRIX_DATA — not influenced by calibration
+  // Matrix drawn from MATRIX_DATA only — never influenced by calibration
   useEffect(() => {
     const canvas = matrixRef.current
     if (!canvas) return
@@ -438,7 +431,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
     setSaving(true)
 
-    // Capture all state before anything changes
     const currentImageIndex = imageIndex
     const currentPoints = [...points]
     const currentMarkSide = markSide
@@ -453,6 +445,10 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         redness:  x_min + (p.x / CANVAS_W) * (x_max - x_min),
         darkness: y_max  - (p.y / CANVAS_H) * (y_max - y_min),
       }))
+
+      // Build timestamp for filename
+      const now = new Date()
+      const timestamp = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}`
 
       const annotationData = {
         user_name: user,
@@ -485,16 +481,17 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         return
       }
 
-      // Count how many times this image has been saved to get version number
-      const { count } = await supabase
-        .from('annotations')
-        .select('*', { count: 'exact', head: true })
-        .eq('image_index', currentImageIndex)
-        .eq('user_name', user)
-      const version = count || 1
-      const prefix = `${user}_img${currentImageIndex + 1}_v${version}`
+      // Build prefix: user_imgN_YYYYMMDD_HHMMSS_annotationId
+      const annotationId = result.data.id.slice(0, 8)
+      const prefix = `${user}_img${currentImageIndex + 1}_${timestamp}_${annotationId}`
 
-      // Load original image fresh (no calibration)
+      // Save file_prefix back to annotation record so images are always findable
+      await supabase
+        .from('annotations')
+        .update({ file_prefix: prefix })
+        .eq('id', result.data.id)
+
+      // Load original image fresh (no calibration applied)
       try {
         const origImg = await loadImage(currentImageUrl)
 
@@ -513,7 +510,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         )
         await uploadImage(`${prefix}_02_original_masked.jpg`, origMaskedDataUrl)
 
-        // 3. binary mask based on original
+        // 3. binary mask based on original (white=discolored, black=rest)
         const binaryDataUrl = applyBinaryMaskToImg(
           origImg, currentPoints, currentMarkSide, CANVAS_W, CANVAS_H, MATRIX_DATA
         )
@@ -531,7 +528,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         await uploadImage(`${prefix}_05_calibrated_masked.jpg`, calibMaskedDataUrl)
 
       } catch (imgErr) {
-        // Image uploads failed but annotation was saved — continue
+        // Image uploads failed but annotation was saved
       }
 
       setLoadedAnnotation(result.data)
