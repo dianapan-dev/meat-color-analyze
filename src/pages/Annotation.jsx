@@ -372,6 +372,12 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         updated_at: now.toISOString(),
         local_time: localTime,
         file_prefix: fileBase,
+        red_gain: calibration?.redGain ?? 0,
+        green_gain: calibration?.greenGain ?? 0,
+        blue_gain: calibration?.blueGain ?? 0,
+        saturation: calibration?.saturation ?? 100,
+        brightness: calibration?.brightness ?? 100,
+        contrast: calibration?.contrast ?? 100,        
       }
 
       let result
