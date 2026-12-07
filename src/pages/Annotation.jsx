@@ -183,6 +183,8 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   const [opacity, setOpacity] = useState(55)
   const [currentImage, setCurrentImage] = useState(null)
   const [calibratedImage, setCalibratedImage] = useState(null)
+  // Store original image element for accurate hover reading
+  const [originalImgEl, setOriginalImgEl] = useState(null)
   const [imageError, setImageError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [loadedAnnotation, setLoadedAnnotation] = useState(null)
@@ -204,6 +206,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     const url = getImageUrl(imageIndex)
     setCurrentImage(url)
     setCalibratedImage(null)
+    setOriginalImgEl(null)
     setImageError(false)
     setPoints([])
     setLoadedAnnotation(null)
@@ -247,12 +250,14 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
   }, [CANVAS_W, CANVAS_H])
 
-  // Apply calibration for display only — matrix is NOT affected
+  // Load original image element and apply calibration for display
+  // KEY FIX: hover reads from originalImgEl (original colors), not calibrated display
   useEffect(() => {
     if (!currentImage || imageError) return
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.onload = () => {
+      setOriginalImgEl(img)
       setCalibratedImage(applyCalibrationToImg(img, calibration))
     }
     img.onerror = () => setImageError(true)
@@ -396,17 +401,20 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
   }, [draggingIndex, CANVAS_W, CANVAS_H])
 
+  // KEY FIX: read pixel colors from ORIGINAL image (not calibrated)
+  // so the matrix crosshair position is accurate regardless of calibration
   function handleImageHover(e) {
-    const img = document.getElementById('original-img')
-    if (!img) return
+    if (!originalImgEl) return
     const tempCanvas = document.createElement('canvas')
-    tempCanvas.width = img.naturalWidth
-    tempCanvas.height = img.naturalHeight
+    tempCanvas.width = originalImgEl.naturalWidth
+    tempCanvas.height = originalImgEl.naturalHeight
     const tctx = tempCanvas.getContext('2d')
-    tctx.drawImage(img, 0, 0)
-    const rect = img.getBoundingClientRect()
-    const px = Math.floor((e.clientX - rect.left) * (img.naturalWidth / rect.width))
-    const py = Math.floor((e.clientY - rect.top) * (img.naturalHeight / rect.height))
+    tctx.drawImage(originalImgEl, 0, 0)
+    const displayImg = document.getElementById('original-img')
+    if (!displayImg) return
+    const rect = displayImg.getBoundingClientRect()
+    const px = Math.floor((e.clientX - rect.left) * (originalImgEl.naturalWidth / rect.width))
+    const py = Math.floor((e.clientY - rect.top) * (originalImgEl.naturalHeight / rect.height))
     try {
       const pixel = tctx.getImageData(px, py, 1, 1).data
       const r = pixel[0], g = pixel[1], b = pixel[2], a = pixel[3]
@@ -446,10 +454,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         darkness: y_max  - (p.y / CANVAS_H) * (y_max - y_min),
       }))
 
-      // Build timestamp for filename
-      const now = new Date()
-      const timestamp = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}`
-
       const annotationData = {
         user_name: user,
         image_index: currentImageIndex,
@@ -481,17 +485,18 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         return
       }
 
-      // Build prefix: user_imgN_YYYYMMDD_HHMMSS_annotationId
+      // Simple numbered prefix: user_imgN_annotationId
+      // e.g. tester1_img3_a3f9b2c1
       const annotationId = result.data.id.slice(0, 8)
-      const prefix = `${user}_img${currentImageIndex + 1}_${timestamp}_${annotationId}`
+      const prefix = `${user}_img${currentImageIndex + 1}_${annotationId}`
 
-      // Save file_prefix back to annotation record so images are always findable
+      // Save file_prefix to annotation so images are always findable
       await supabase
         .from('annotations')
         .update({ file_prefix: prefix })
         .eq('id', result.data.id)
 
-      // Load original image fresh (no calibration applied)
+      // Load original image fresh (no calibration)
       try {
         const origImg = await loadImage(currentImageUrl)
 
@@ -502,30 +507,30 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           c.getContext('2d').drawImage(origImg, 0, 0)
           return c.toDataURL('image/jpeg', 0.92)
         })()
-        await uploadImage(`${prefix}_01_original.jpg`, origDataUrl)
+        await uploadImage(`${prefix}_1.jpg`, origDataUrl)
 
         // 2. original + green mask
         const origMaskedDataUrl = applyGreenMaskToImg(
           origImg, currentPoints, currentMarkSide, currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
         )
-        await uploadImage(`${prefix}_02_original_masked.jpg`, origMaskedDataUrl)
+        await uploadImage(`${prefix}_2.jpg`, origMaskedDataUrl)
 
         // 3. binary mask based on original (white=discolored, black=rest)
         const binaryDataUrl = applyBinaryMaskToImg(
           origImg, currentPoints, currentMarkSide, CANVAS_W, CANVAS_H, MATRIX_DATA
         )
-        await uploadImage(`${prefix}_03_binary.jpg`, binaryDataUrl)
+        await uploadImage(`${prefix}_3.jpg`, binaryDataUrl)
 
         // 4. calibrated image only
         const calibDataUrl = applyCalibrationToImg(origImg, calibration)
-        await uploadImage(`${prefix}_04_calibrated.jpg`, calibDataUrl)
+        await uploadImage(`${prefix}_4.jpg`, calibDataUrl)
 
         // 5. calibrated + green mask
         const calibImg = await loadImage(calibDataUrl)
         const calibMaskedDataUrl = applyGreenMaskToImg(
           calibImg, currentPoints, currentMarkSide, currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
         )
-        await uploadImage(`${prefix}_05_calibrated_masked.jpg`, calibMaskedDataUrl)
+        await uploadImage(`${prefix}_5.jpg`, calibMaskedDataUrl)
 
       } catch (imgErr) {
         // Image uploads failed but annotation was saved
