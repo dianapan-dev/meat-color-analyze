@@ -21,138 +21,163 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([u8arr], { type: mime })
 }
 
-async function renderMarkedImageBlob(src, points, markSide, opacity, canvasW, canvasH, matrixData) {
-  return new Promise((resolve) => {
+// Load image from URL into HTMLImageElement
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
     const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const W = canvas.width
-      const H = canvas.height
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(img, 0, 0)
-
-      if (points.length >= 2) {
-        const { x_min, x_max, y_min, y_max } = matrixData
-        const hull = sortByAngle(points)
-
-        function pixelToCanvasCoord(r, g, b) {
-          const redness = r - g
-          const darkness = 255 - r
-          const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
-          const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
-          return { cx, cy }
-        }
-
-        function pointInPolygon(cx, cy) {
-          let inside = false
-          for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
-            const xi = hull[i].x, yi = hull[i].y
-            const xj = hull[j].x, yj = hull[j].y
-            const intersect = ((yi > cy) !== (yj > cy)) &&
-              (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
-            if (intersect) inside = !inside
-          }
-          return inside
-        }
-
-        const imageData = ctx.getImageData(0, 0, W, H)
-        const data = imageData.data
-        for (let py = 0; py < H; py++) {
-          for (let px = 0; px < W; px++) {
-            const idx = (py * W + px) * 4
-            const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
-            if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
-            const { cx, cy } = pixelToCanvasCoord(r, g, b)
-            const inside = pointInPolygon(cx, cy)
-            const onMarkedSide = markSide === 'above' ? inside : !inside
-            if (onMarkedSide) {
-              const alpha = opacity / 100
-              data[idx]     = Math.round(r * (1 - alpha))
-              data[idx + 1] = Math.round(g * (1 - alpha) + 200 * alpha)
-              data[idx + 2] = Math.round(b * (1 - alpha))
-            }
-          }
-        }
-        ctx.putImageData(imageData, 0, 0)
-      }
-
-      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92)
-    }
+    img.onload = () => resolve(img)
+    img.onerror = reject
     if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
     img.src = src
   })
 }
 
-async function renderBinaryMaskBlob(src, points, markSide, canvasW, canvasH, matrixData) {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const W = canvas.width
-      const H = canvas.height
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(img, 0, 0)
+// Apply calibration to a loaded image, return data URL
+function applyCalibrationToImg(img, calibration) {
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth
+  canvas.height = img.naturalHeight
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0)
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const data = imageData.data
+  const { redGain, greenGain, blueGain, saturation, brightness, contrast } = calibration || {
+    redGain: 0, greenGain: 0, blueGain: 0,
+    saturation: 100, brightness: 100, contrast: 100
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    let r = data[i], g = data[i + 1], b = data[i + 2]
+    r = r * (brightness / 100)
+    g = g * (brightness / 100)
+    b = b * (brightness / 100)
+    const factor = contrast / 100
+    r = (r - 128) * factor + 128
+    g = (g - 128) * factor + 128
+    b = (b - 128) * factor + 128
+    const avg = (r + g + b) / 3
+    const sat = saturation / 100
+    r = avg + (r - avg) * sat
+    g = avg + (g - avg) * sat
+    b = avg + (b - avg) * sat
+    r = Math.min(255, Math.max(0, Math.round(r + redGain)))
+    g = Math.min(255, Math.max(0, Math.round(g + greenGain)))
+    b = Math.min(255, Math.max(0, Math.round(b + blueGain)))
+    data[i] = r; data[i + 1] = g; data[i + 2] = b
+  }
+  ctx.putImageData(imageData, 0, 0)
+  return canvas.toDataURL('image/jpeg', 0.92)
+}
 
-      const { x_min, x_max, y_min, y_max } = matrixData
-      const hull = sortByAngle(points)
-
-      function pixelToCanvasCoord(r, g, b) {
-        const redness = r - g
-        const darkness = 255 - r
-        const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
-        const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
-        return { cx, cy }
-      }
-
-      function pointInPolygon(cx, cy) {
-        let inside = false
-        for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
-          const xi = hull[i].x, yi = hull[i].y
-          const xj = hull[j].x, yj = hull[j].y
-          const intersect = ((yi > cy) !== (yj > cy)) &&
-            (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
-          if (intersect) inside = !inside
-        }
-        return inside
-      }
-
-      const imageData = ctx.getImageData(0, 0, W, H)
-      const data = imageData.data
-
-      for (let py = 0; py < H; py++) {
-        for (let px = 0; px < W; px++) {
-          const idx = (py * W + px) * 4
-          const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
-
-          // Black background pixels stay black
-          if (a < 10 || (r < 15 && g < 15 && b < 15)) {
-            data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0
-            continue
-          }
-
-          const { cx, cy } = pixelToCanvasCoord(r, g, b)
-          const inside = pointInPolygon(cx, cy)
-          const onMarkedSide = markSide === 'above' ? inside : !inside
-
-          // White = marked (discolored), Black = unmarked
-          if (onMarkedSide) {
-            data[idx] = 255; data[idx + 1] = 255; data[idx + 2] = 255
-          } else {
-            data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0
-          }
-        }
-      }
-
-      ctx.putImageData(imageData, 0, 0)
-      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92)
+// Apply green mask to a loaded image, return data URL
+function applyGreenMaskToImg(img, points, markSide, opacity, canvasW, canvasH, matrixData) {
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth
+  canvas.height = img.naturalHeight
+  const W = canvas.width
+  const H = canvas.height
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0)
+  if (points.length >= 2) {
+    const { x_min, x_max, y_min, y_max } = matrixData
+    const hull = sortByAngle(points)
+    function pixelToCanvasCoord(r, g, b) {
+      const redness = r - g
+      const darkness = 255 - r
+      const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
+      const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
+      return { cx, cy }
     }
-    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
-    img.src = src
-  })
+    function pointInPolygon(cx, cy) {
+      let inside = false
+      for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+        const xi = hull[i].x, yi = hull[i].y
+        const xj = hull[j].x, yj = hull[j].y
+        const intersect = ((yi > cy) !== (yj > cy)) &&
+          (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
+        if (intersect) inside = !inside
+      }
+      return inside
+    }
+    const imageData = ctx.getImageData(0, 0, W, H)
+    const data = imageData.data
+    for (let py = 0; py < H; py++) {
+      for (let px = 0; px < W; px++) {
+        const idx = (py * W + px) * 4
+        const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+        if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
+        const { cx, cy } = pixelToCanvasCoord(r, g, b)
+        const inside = pointInPolygon(cx, cy)
+        const onMarkedSide = markSide === 'above' ? inside : !inside
+        if (onMarkedSide) {
+          const alpha = opacity / 100
+          data[idx]     = Math.round(r * (1 - alpha))
+          data[idx + 1] = Math.round(g * (1 - alpha) + 200 * alpha)
+          data[idx + 2] = Math.round(b * (1 - alpha))
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0)
+  }
+  return canvas.toDataURL('image/jpeg', 0.92)
+}
+
+// Apply binary mask to a loaded image, return data URL
+function applyBinaryMaskToImg(img, points, markSide, canvasW, canvasH, matrixData) {
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth
+  canvas.height = img.naturalHeight
+  const W = canvas.width
+  const H = canvas.height
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0)
+  const { x_min, x_max, y_min, y_max } = matrixData
+  const hull = sortByAngle(points)
+  function pixelToCanvasCoord(r, g, b) {
+    const redness = r - g
+    const darkness = 255 - r
+    const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
+    const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
+    return { cx, cy }
+  }
+  function pointInPolygon(cx, cy) {
+    let inside = false
+    for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+      const xi = hull[i].x, yi = hull[i].y
+      const xj = hull[j].x, yj = hull[j].y
+      const intersect = ((yi > cy) !== (yj > cy)) &&
+        (cx < (xj - xi) * (cy - yi) / (yj - yi) + xi)
+      if (intersect) inside = !inside
+    }
+    return inside
+  }
+  const imageData = ctx.getImageData(0, 0, W, H)
+  const data = imageData.data
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const idx = (py * W + px) * 4
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+      if (a < 10 || (r < 15 && g < 15 && b < 15)) {
+        data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0; continue
+      }
+      const { cx, cy } = pixelToCanvasCoord(r, g, b)
+      const inside = pointInPolygon(cx, cy)
+      const onMarkedSide = markSide === 'above' ? inside : !inside
+      if (onMarkedSide) {
+        data[idx] = 255; data[idx + 1] = 255; data[idx + 2] = 255
+      } else {
+        data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0
+      }
+    }
+  }
+  ctx.putImageData(imageData, 0, 0)
+  return canvas.toDataURL('image/jpeg', 0.92)
+}
+
+async function uploadImage(fileName, dataUrl) {
+  const blob = dataUrlToBlob(dataUrl)
+  await supabase.storage
+    .from('marked-images')
+    .upload(fileName, blob, { upsert: true, contentType: 'image/jpeg' })
 }
 
 function Annotation({ user, onLogout, calibration, onRecalibrate }) {
@@ -179,6 +204,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   const CANVAS_W = Math.round(CARD_W * 0.45)
   const CANVAS_H = Math.min(TOTAL_IMAGE_H, Math.round(CANVAS_W * 0.75))
 
+  // Load image and annotation ONLY when imageIndex or user changes
   useEffect(() => {
     const url = getImageUrl(imageIndex)
     setCurrentImage(url)
@@ -197,7 +223,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           .order('updated_at', { ascending: false })
           .limit(1)
           .single()
-
         if (data && !error) {
           const { x_min, x_max, y_min, y_max } = MATRIX_DATA
           const canvasPoints = data.points.map(p => ({
@@ -210,12 +235,13 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           setLoadedAnnotation(data)
         }
       } catch {
-        // No saved annotation for this image
+        // No saved annotation yet
       }
     }
     loadAnnotation()
   }, [imageIndex, user])
 
+  // Rescale points when canvas resizes (window resize only, not image change)
   useEffect(() => {
     if (loadedAnnotation && loadedAnnotation.points && loadedAnnotation.points.length > 0) {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
@@ -227,43 +253,14 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
   }, [CANVAS_W, CANVAS_H])
 
+  // Apply calibration to display image only
+  // The matrix is drawn from MATRIX_DATA and is NEVER affected by calibration
   useEffect(() => {
     if (!currentImage || imageError) return
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(img, 0, 0)
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-      const data = imageData.data
-      const { redGain, greenGain, blueGain, saturation, brightness, contrast } = calibration || {
-        redGain: 0, greenGain: 0, blueGain: 0,
-        saturation: 100, brightness: 100, contrast: 100
-      }
-      for (let i = 0; i < data.length; i += 4) {
-        let r = data[i], g = data[i + 1], b = data[i + 2]
-        r = r * (brightness / 100)
-        g = g * (brightness / 100)
-        b = b * (brightness / 100)
-        const factor = contrast / 100
-        r = (r - 128) * factor + 128
-        g = (g - 128) * factor + 128
-        b = (b - 128) * factor + 128
-        const avg = (r + g + b) / 3
-        const sat = saturation / 100
-        r = avg + (r - avg) * sat
-        g = avg + (g - avg) * sat
-        b = avg + (b - avg) * sat
-        r = Math.min(255, Math.max(0, Math.round(r + redGain)))
-        g = Math.min(255, Math.max(0, Math.round(g + greenGain)))
-        b = Math.min(255, Math.max(0, Math.round(b + blueGain)))
-        data[i] = r; data[i + 1] = g; data[i + 2] = b
-      }
-      ctx.putImageData(imageData, 0, 0)
-      setCalibratedImage(canvas.toDataURL('image/jpeg'))
+      setCalibratedImage(applyCalibrationToImg(img, calibration))
     }
     img.onerror = () => setImageError(true)
     img.src = currentImage
@@ -275,6 +272,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
+  // Draw matrix from MATRIX_DATA — not influenced by calibration
   useEffect(() => {
     const canvas = matrixRef.current
     if (!canvas) return
@@ -440,14 +438,17 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
     setSaving(true)
 
-    const currentCalibratedImage = calibratedImage
+    // Capture all state before anything changes
+    const currentImageIndex = imageIndex
     const currentPoints = [...points]
     const currentMarkSide = markSide
     const currentOpacity = opacity
-    const currentImageIndex = imageIndex
+    const currentImageUrl = currentImage
 
     try {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
+
+      // Save dot positions in data space (screen-size independent)
       const dataPoints = currentPoints.map(p => ({
         redness:  x_min + (p.x / CANVAS_W) * (x_max - x_min),
         darkness: y_max  - (p.y / CANVAS_H) * (y_max - y_min),
@@ -484,43 +485,53 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         return
       }
 
-      // Upload original (calibrated) image
-      if (currentCalibratedImage) {
-        try {
-          const originalBlob = dataUrlToBlob(currentCalibratedImage)
-          const originalFileName = `${user}_image${currentImageIndex + 1}_original.jpg`
-          await supabase.storage
-            .from('marked-images')
-            .upload(originalFileName, originalBlob, { upsert: true, contentType: 'image/jpeg' })
-        } catch (err) {}
-      }
+      // Count how many times this image has been saved to get version number
+      const { count } = await supabase
+        .from('annotations')
+        .select('*', { count: 'exact', head: true })
+        .eq('image_index', currentImageIndex)
+        .eq('user_name', user)
+      const version = count || 1
+      const prefix = `${user}_img${currentImageIndex + 1}_v${version}`
 
-      // Upload green masked image
-      if (currentCalibratedImage && currentPoints.length >= 2) {
-        try {
-          const markedBlob = await renderMarkedImageBlob(
-            currentCalibratedImage, currentPoints, currentMarkSide,
-            currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
-          )
-          const markedFileName = `${user}_image${currentImageIndex + 1}_marked.jpg`
-          await supabase.storage
-            .from('marked-images')
-            .upload(markedFileName, markedBlob, { upsert: true, contentType: 'image/jpeg' })
-        } catch (err) {}
-      }
+      // Load original image fresh (no calibration)
+      try {
+        const origImg = await loadImage(currentImageUrl)
 
-      // Upload binary mask (black and white)
-      if (currentCalibratedImage && currentPoints.length >= 2) {
-        try {
-          const binaryBlob = await renderBinaryMaskBlob(
-            currentCalibratedImage, currentPoints, currentMarkSide,
-            CANVAS_W, CANVAS_H, MATRIX_DATA
-          )
-          const binaryFileName = `${user}_image${currentImageIndex + 1}_binary.jpg`
-          await supabase.storage
-            .from('marked-images')
-            .upload(binaryFileName, binaryBlob, { upsert: true, contentType: 'image/jpeg' })
-        } catch (err) {}
+        // 1. original — no calibration
+        const origDataUrl = (() => {
+          const c = document.createElement('canvas')
+          c.width = origImg.naturalWidth; c.height = origImg.naturalHeight
+          c.getContext('2d').drawImage(origImg, 0, 0)
+          return c.toDataURL('image/jpeg', 0.92)
+        })()
+        await uploadImage(`${prefix}_01_original.jpg`, origDataUrl)
+
+        // 2. original + green mask
+        const origMaskedDataUrl = applyGreenMaskToImg(
+          origImg, currentPoints, currentMarkSide, currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
+        )
+        await uploadImage(`${prefix}_02_original_masked.jpg`, origMaskedDataUrl)
+
+        // 3. binary mask based on original
+        const binaryDataUrl = applyBinaryMaskToImg(
+          origImg, currentPoints, currentMarkSide, CANVAS_W, CANVAS_H, MATRIX_DATA
+        )
+        await uploadImage(`${prefix}_03_binary.jpg`, binaryDataUrl)
+
+        // 4. calibrated image only
+        const calibDataUrl = applyCalibrationToImg(origImg, calibration)
+        await uploadImage(`${prefix}_04_calibrated.jpg`, calibDataUrl)
+
+        // 5. calibrated + green mask
+        const calibImg = await loadImage(calibDataUrl)
+        const calibMaskedDataUrl = applyGreenMaskToImg(
+          calibImg, currentPoints, currentMarkSide, currentOpacity, CANVAS_W, CANVAS_H, MATRIX_DATA
+        )
+        await uploadImage(`${prefix}_05_calibrated_masked.jpg`, calibMaskedDataUrl)
+
+      } catch (imgErr) {
+        // Image uploads failed but annotation was saved — continue
       }
 
       setLoadedAnnotation(result.data)
@@ -692,7 +703,6 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
       if (points.length < 2) return
       const { x_min, x_max, y_min, y_max } = matrixData
       const hull = sortByAngle(points)
-
       function pixelToCanvasCoord(r, g, b) {
         const redness = r - g
         const darkness = 255 - r
@@ -700,7 +710,6 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
         const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
         return { cx, cy }
       }
-
       function pointInPolygon(cx, cy) {
         let inside = false
         for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
@@ -712,7 +721,6 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
         }
         return inside
       }
-
       const imageData = ctx.getImageData(0, 0, W, H)
       const data = imageData.data
       for (let py = 0; py < H; py++) {
