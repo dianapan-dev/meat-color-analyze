@@ -120,7 +120,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         if (data && !error) {
           const { x_min, x_max, y_min, y_max } = MATRIX_DATA
           const canvasPoints = data.points.map(p => ({
-            x: (p.redness  - x_min) / (x_max - x_min) * CANVAS_W,
+            x: (p.redness - x_min) / (x_max - x_min) * CANVAS_W,
             y: (y_max - p.darkness) / (y_max - y_min) * CANVAS_H,
           }))
           setPoints(canvasPoints)
@@ -139,14 +139,13 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     if (loadedAnnotation && loadedAnnotation.points && loadedAnnotation.points.length > 0) {
       const { x_min, x_max, y_min, y_max } = MATRIX_DATA
       const canvasPoints = loadedAnnotation.points.map(p => ({
-        x: (p.redness  - x_min) / (x_max - x_min) * CANVAS_W,
+        x: (p.redness - x_min) / (x_max - x_min) * CANVAS_W,
         y: (y_max - p.darkness) / (y_max - y_min) * CANVAS_H,
       }))
       setPoints(canvasPoints)
     }
   }, [CANVAS_W, CANVAS_H])
 
-  // Load original image, store it, then apply calibration for display
   useEffect(() => {
     if (!currentImage || imageError) return
     const img = new Image()
@@ -377,7 +376,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         blue_gain: calibration?.blueGain ?? 0,
         saturation: calibration?.saturation ?? 100,
         brightness: calibration?.brightness ?? 100,
-        contrast: calibration?.contrast ?? 100,        
+        contrast: calibration?.contrast ?? 100,
       }
 
       let result
@@ -407,17 +406,17 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         const W = origImg.naturalWidth
         const H = origImg.naturalHeight
 
-        // Apply calibration to get calibrated image element
+        // Apply calibration to get calibrated image for saving
         const calibDataUrl = applyCalibrationToImg(origImg, calibration)
         const calibImg = await loadImage(calibDataUrl)
 
-        // Build markedPixels boolean array from CALIBRATED pixel colors
-        // because user evaluates discoloration based on the calibrated view
-        const calibCanvas = document.createElement('canvas')
-        calibCanvas.width = W; calibCanvas.height = H
-        const calibCtx = calibCanvas.getContext('2d')
-        calibCtx.drawImage(calibImg, 0, 0)
-        const calibData = calibCtx.getImageData(0, 0, W, H).data
+        // Get original pixel data — used for all mask decisions
+        // (consistent with hover crosshair and MarkedImage preview)
+        const origTempCanvas = document.createElement('canvas')
+        origTempCanvas.width = W; origTempCanvas.height = H
+        const origTempCtx = origTempCanvas.getContext('2d')
+        origTempCtx.drawImage(origImg, 0, 0)
+        const origData = origTempCtx.getImageData(0, 0, W, H).data
 
         const hull = sortByAngle(currentPoints)
         const { x_min: xm, x_max: xx, y_min: ym, y_max: yx } = MATRIX_DATA
@@ -442,12 +441,13 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           return inside
         }
 
-        // Build boolean mask based on calibrated pixel colors
+        // Build boolean mask using ORIGINAL pixel colors
+        // Consistent with hover crosshair and MarkedImage preview
         const markedPixels = new Uint8Array(W * H)
         for (let py = 0; py < H; py++) {
           for (let px = 0; px < W; px++) {
             const idx = (py * W + px) * 4
-            const r = calibData[idx], g = calibData[idx+1], b = calibData[idx+2], a = calibData[idx+3]
+            const r = origData[idx], g = origData[idx+1], b = origData[idx+2], a = origData[idx+3]
             if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
             const { cx, cy } = pixelToCanvasCoord(r, g, b)
             const inside = pointInPolygon(cx, cy)
@@ -512,16 +512,16 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         })()
         await uploadImage(`${fileBase}_original.jpg`, origDataUrl)
 
-        // 2. original + green mask (mask from calibrated colors, applied to original pixels)
+        // 2. original + green mask
         await uploadImage(`${fileBase}_original_masked.jpg`, applyGreenMask(origImg))
 
-        // 3. binary mask (white=discolored, black=rest) based on calibrated colors
+        // 3. binary mask (white=discolored, black=rest)
         await uploadImage(`${fileBase}_binary.jpg`, applyBinaryMask(origImg))
 
         // 4. calibrated image only
         await uploadImage(`${fileBase}_calibrated.jpg`, calibDataUrl)
 
-        // 5. calibrated + green mask (same mask region, applied to calibrated pixels)
+        // 5. calibrated + green mask
         await uploadImage(`${fileBase}_calibrated_masked.jpg`, applyGreenMask(calibImg))
 
       } catch (imgErr) {
@@ -587,8 +587,16 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
             <p style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px 0' }}>Marked result</p>
             <div style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
               {calibratedImage && !imageError
-                ? <MarkedImage src={calibratedImage} points={points} markSide={markSide}
-                    opacity={opacity} canvasW={CANVAS_W} canvasH={CANVAS_H} matrixData={MATRIX_DATA} />
+                ? <MarkedImage
+                    src={calibratedImage}
+                    originalSrc={currentImage}
+                    points={points}
+                    markSide={markSide}
+                    opacity={opacity}
+                    canvasW={CANVAS_W}
+                    canvasH={CANVAS_H}
+                    matrixData={MATRIX_DATA}
+                  />
                 : <p style={{ color: '#888', fontSize: '16px' }}>Will appear after marking</p>
               }
             </div>
@@ -679,24 +687,42 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   )
 }
 
-function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixData }) {
+function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, canvasH, matrixData }) {
   const canvasRef = useRef(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
-    const img = new Image()
-    img.onload = () => {
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const W = canvas.width
-      const H = canvas.height
+
+    const displayImg = new Image()
+    const origImg = new Image()
+    displayImg.crossOrigin = 'anonymous'
+    origImg.crossOrigin = 'anonymous'
+
+    Promise.all([
+      new Promise(r => { displayImg.onload = r; displayImg.src = src }),
+      new Promise(r => { origImg.onload = r; origImg.src = originalSrc })
+    ]).then(() => {
+      const W = displayImg.naturalWidth
+      const H = displayImg.naturalHeight
+      canvas.width = W
+      canvas.height = H
       ctx.clearRect(0, 0, W, H)
-      ctx.drawImage(img, 0, 0)
+      ctx.drawImage(displayImg, 0, 0)
+
       if (points.length < 2) return
+
+      // Read pixel colors from ORIGINAL image (consistent with hover crosshair)
+      const origCanvas = document.createElement('canvas')
+      origCanvas.width = W; origCanvas.height = H
+      const origCtx = origCanvas.getContext('2d')
+      origCtx.drawImage(origImg, 0, 0)
+      const origData = origCtx.getImageData(0, 0, W, H).data
+
       const { x_min, x_max, y_min, y_max } = matrixData
       const hull = sortByAngle(points)
+
       function pixelToCanvasCoord(r, g, b) {
         const redness = r - g
         const darkness = 255 - r
@@ -704,6 +730,7 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
         const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
         return { cx, cy }
       }
+
       function pointInPolygon(cx, cy) {
         let inside = false
         for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
@@ -715,34 +742,32 @@ function MarkedImage({ src, points, markSide, opacity, canvasW, canvasH, matrixD
         }
         return inside
       }
+
+      // Mask decision uses original colors; overlay applied to calibrated display
       const imageData = ctx.getImageData(0, 0, W, H)
       const data = imageData.data
       for (let py = 0; py < H; py++) {
         for (let px = 0; px < W; px++) {
           const idx = (py * W + px) * 4
-          const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+          const a = data[idx + 3]
+          const r = origData[idx], g = origData[idx+1], b = origData[idx+2]
           if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
           const { cx, cy } = pixelToCanvasCoord(r, g, b)
           const inside = pointInPolygon(cx, cy)
           const onMarkedSide = markSide === 'above' ? inside : !inside
           if (onMarkedSide) {
             const alpha = opacity / 100
-            data[idx]     = Math.round(r * (1 - alpha))
-            data[idx + 1] = Math.round(g * (1 - alpha) + 200 * alpha)
-            data[idx + 2] = Math.round(b * (1 - alpha))
+            data[idx]     = Math.round(data[idx]     * (1 - alpha))
+            data[idx + 1] = Math.round(data[idx + 1] * (1 - alpha) + 200 * alpha)
+            data[idx + 2] = Math.round(data[idx + 2] * (1 - alpha))
           }
         }
       }
       ctx.putImageData(imageData, 0, 0)
-    }
-    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
-    img.src = src
-  }, [src, points, markSide, opacity])
+    })
+  }, [src, originalSrc, points, markSide, opacity])
 
-  return (
-    <canvas ref={canvasRef}
-      style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-  )
+  return <canvas ref={canvasRef} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
 }
 
 export default Annotation
