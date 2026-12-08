@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { supabase } from './supabase'
 import Login from './pages/Login'
 import Calibration from './pages/Calibration'
+import Evaluation from './pages/Evaluation'
 import Annotation from './pages/Annotation'
+
+const TOTAL_IMAGES = 8
 
 function App() {
   const [page, setPage] = useState('login')
@@ -11,51 +14,48 @@ function App() {
     redGain: 0, greenGain: 0, blueGain: 0,
     saturation: 100, brightness: 100, contrast: 100
   })
+  const [annotatingIndex, setAnnotatingIndex] = useState(0)
+  const [evaluationId, setEvaluationId] = useState(null)
 
   async function handleLogin(username) {
     setUser(username)
-
-    // Load saved calibration for this user
     try {
-      const { data } = await supabase
-        .from('calibrations')
-        .select('*')
-        .eq('user_name', username)
-        .single()
-
-      if (data) {
-        setCalibration({
-          redGain: data.red_gain,
-          greenGain: data.green_gain,
-          blueGain: data.blue_gain,
-          saturation: data.saturation,
-          brightness: data.brightness,
-          contrast: data.contrast,
-        })
-      }
-    } catch {
-      // No saved calibration yet, use defaults
-    }
+      const { data } = await supabase.from('calibrations').select('*').eq('user_name', username).single()
+      if (data) setCalibration({
+        redGain: data.red_gain, greenGain: data.green_gain, blueGain: data.blue_gain,
+        saturation: data.saturation, brightness: data.brightness, contrast: data.contrast
+      })
+    } catch {}
     setPage('calibration')
   }
 
-  function handleLogout() {
-    setUser(null)
-    setPage('login')
+  function handleLogout() { setUser(null); setPage('login') }
+
+  function handleAnnotate(imageIndex, evalId) {
+    setAnnotatingIndex(imageIndex)
+    setEvaluationId(evalId)
+    setPage('annotation')
   }
 
-  if (page === 'login') return (
-    <Login onLogin={handleLogin} />
-  )
+  function handleAnnotationDone(returnIndex) {
+    setAnnotatingIndex(returnIndex)
+    setPage('evaluation')
+  }
+
+  if (page === 'login') return <Login onLogin={handleLogin} />
   if (page === 'calibration') return (
-    <Calibration
+    <Calibration user={user} onLogout={handleLogout} calibration={calibration}
+      onContinue={(settings) => { setCalibration(settings); setPage('evaluation') }} />
+  )
+  if (page === 'evaluation') return (
+    <Evaluation
       user={user}
       onLogout={handleLogout}
+      onRecalibrate={() => setPage('calibration')}
       calibration={calibration}
-      onContinue={(settings) => {
-        setCalibration(settings)
-        setPage('annotation')
-      }}
+      onAnnotate={handleAnnotate}
+      totalImages={TOTAL_IMAGES}
+      initialIndex={annotatingIndex}
     />
   )
   if (page === 'annotation') return (
@@ -64,6 +64,9 @@ function App() {
       onLogout={handleLogout}
       calibration={calibration}
       onRecalibrate={() => setPage('calibration')}
+      initialImageIndex={annotatingIndex}
+      evaluationId={evaluationId}
+      onDone={handleAnnotationDone}
     />
   )
 }

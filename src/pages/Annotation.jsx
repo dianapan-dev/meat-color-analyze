@@ -63,18 +63,18 @@ function applyCalibrationToImg(img, calibration) {
     data[i] = r; data[i + 1] = g; data[i + 2] = b
   }
   ctx.putImageData(imageData, 0, 0)
-  return canvas.toDataURL('image/jpeg', 0.92)
+  return canvas.toDataURL('image/png')
 }
 
 async function uploadImage(fileName, dataUrl) {
   const blob = dataUrlToBlob(dataUrl)
   await supabase.storage
     .from('marked-images')
-    .upload(fileName, blob, { upsert: true, contentType: 'image/jpeg' })
+    .upload(fileName, blob, { upsert: true, contentType: 'image/png' })
 }
 
-function Annotation({ user, onLogout, calibration, onRecalibrate }) {
-  const [imageIndex, setImageIndex] = useState(0)
+function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIndex, evaluationId, onDone }) {
+  const [imageIndex] = useState(initialImageIndex ?? 0)
   const [points, setPoints] = useState([])
   const [markSide, setMarkSide] = useState('above')
   const [opacity, setOpacity] = useState(55)
@@ -89,7 +89,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
   const [windowWidth, setWindowWidth] = useState(window.innerWidth)
   const matrixRef = useRef(null)
   const overlayRef = useRef(null)
-  const totalImages = 8
 
   const CARD_W = windowWidth - 48
   const IMAGE_W = Math.round(CARD_W * 0.43)
@@ -164,7 +163,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Matrix drawn from MATRIX_DATA — never influenced by calibration
   useEffect(() => {
     const canvas = matrixRef.current
     if (!canvas) return
@@ -295,7 +293,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
     }
   }, [draggingIndex, CANVAS_W, CANVAS_H])
 
-  // Hover reads from ORIGINAL image pixels so matrix position is accurate
   function handleImageHover(e) {
     if (!originalImgEl) return
     const tempCanvas = document.createElement('canvas')
@@ -353,14 +350,22 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
       })
 
-      // Count saves for version number
+      // Count ALL existing saves for this image+user to get next version
       const { count } = await supabase
         .from('annotations')
         .select('*', { count: 'exact', head: true })
         .eq('image_index', currentImageIndex)
         .eq('user_name', user)
-      const version = String((count || 0) + (loadedAnnotation ? 0 : 1)).padStart(2, '0')
+      const version = String((count || 0) + 1).padStart(2, '0')
       const fileBase = `img${currentImageIndex + 1}_${user}_${version}`
+
+      // Update only the specific evaluation row that triggered this annotation
+      if (evaluationId) {
+        await supabase
+          .from('evaluations')
+          .update({ image_filename: fileBase })
+          .eq('id', evaluationId)
+      }
 
       const annotationData = {
         user_name: user,
@@ -379,21 +384,12 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         contrast: calibration?.contrast ?? 100,
       }
 
-      let result
-      if (loadedAnnotation) {
-        result = await supabase
-          .from('annotations')
-          .update(annotationData)
-          .eq('id', loadedAnnotation.id)
-          .select()
-          .single()
-      } else {
-        result = await supabase
-          .from('annotations')
-          .insert(annotationData)
-          .select()
-          .single()
-      }
+      // Always insert a new row — each save is a new version
+      const result = await supabase
+        .from('annotations')
+        .insert(annotationData)
+        .select()
+        .single()
 
       if (result.error) {
         alert('Save failed: ' + result.error.message)
@@ -406,12 +402,9 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         const W = origImg.naturalWidth
         const H = origImg.naturalHeight
 
-        // Apply calibration to get calibrated image for saving
         const calibDataUrl = applyCalibrationToImg(origImg, calibration)
         const calibImg = await loadImage(calibDataUrl)
 
-        // Get original pixel data — used for all mask decisions
-        // (consistent with hover crosshair and MarkedImage preview)
         const origTempCanvas = document.createElement('canvas')
         origTempCanvas.width = W; origTempCanvas.height = H
         const origTempCtx = origTempCanvas.getContext('2d')
@@ -441,8 +434,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           return inside
         }
 
-        // Build boolean mask using ORIGINAL pixel colors
-        // Consistent with hover crosshair and MarkedImage preview
         const markedPixels = new Uint8Array(W * H)
         for (let py = 0; py < H; py++) {
           for (let px = 0; px < W; px++) {
@@ -455,7 +446,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
           }
         }
 
-        // Apply green mask to any image using markedPixels
         function applyGreenMask(sourceImg) {
           const c = document.createElement('canvas')
           c.width = W; c.height = H
@@ -474,10 +464,9 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
             }
           }
           ctx2.putImageData(imgData, 0, 0)
-          return c.toDataURL('image/jpeg', 0.92)
+          return c.toDataURL('image/png')
         }
 
-        // Apply binary mask using markedPixels
         function applyBinaryMask(sourceImg) {
           const c = document.createElement('canvas')
           c.width = W; c.height = H
@@ -500,29 +489,21 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
             }
           }
           ctx2.putImageData(imgData, 0, 0)
-          return c.toDataURL('image/jpeg', 0.92)
+          return c.toDataURL('image/png')
         }
 
-        // 1. original — no calibration, no mask
         const origDataUrl = (() => {
           const c = document.createElement('canvas')
           c.width = W; c.height = H
           c.getContext('2d').drawImage(origImg, 0, 0)
-          return c.toDataURL('image/jpeg', 0.92)
+          return c.toDataURL('image/png')
         })()
-        await uploadImage(`${fileBase}_original.jpg`, origDataUrl)
 
-        // 2. original + green mask
-        await uploadImage(`${fileBase}_original_masked.jpg`, applyGreenMask(origImg))
-
-        // 3. binary mask (white=discolored, black=rest)
-        await uploadImage(`${fileBase}_binary.jpg`, applyBinaryMask(origImg))
-
-        // 4. calibrated image only
-        await uploadImage(`${fileBase}_calibrated.jpg`, calibDataUrl)
-
-        // 5. calibrated + green mask
-        await uploadImage(`${fileBase}_calibrated_masked.jpg`, applyGreenMask(calibImg))
+        await uploadImage(`${fileBase}_original.png`, origDataUrl)
+        await uploadImage(`${fileBase}_original_masked.png`, applyGreenMask(origImg))
+        await uploadImage(`${fileBase}_binary.png`, applyBinaryMask(origImg))
+        await uploadImage(`${fileBase}_calibrated.png`, calibDataUrl)
+        await uploadImage(`${fileBase}_calibrated_masked.png`, applyGreenMask(calibImg))
 
       } catch (imgErr) {
         // Image uploads failed but annotation was saved
@@ -531,7 +512,8 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
       setLoadedAnnotation(result.data)
       alert(`Image ${currentImageIndex + 1} saved successfully!`)
       setPoints([])
-      if (currentImageIndex < totalImages - 1) setImageIndex(currentImageIndex + 1)
+      onDone(currentImageIndex)
+
     } catch (err) {
       alert('Error saving: ' + err.message)
     }
@@ -548,24 +530,18 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
         <h1 style={{ fontSize: '22px', fontWeight: 'bold', margin: 0 }}>Meat Color Analyzer</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ fontSize: '16px', color: '#444' }}>{user}</span>
+          <button onClick={() => onDone(imageIndex)} style={{ padding: '10px 20px', border: '1px solid #888', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}>← Back</button>
           <button onClick={onRecalibrate} style={{ padding: '10px 20px', border: '1px solid #2d6a4f', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px', color: '#2d6a4f' }}>Recalibrate</button>
           <button onClick={onLogout} style={{ padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}>Logout</button>
         </div>
       </div>
 
       <div style={{ margin: '24px', backgroundColor: '#fff', borderRadius: '12px', padding: '24px', border: '1px solid #ddd' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-          <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0 }}>Step 2. Steak discoloration mark</h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button style={{ padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}
-              onClick={() => setImageIndex(Math.max(0, imageIndex - 1))}>Previous</button>
-            <button style={{ padding: '10px 20px', border: '1px solid #333', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' }}
-              onClick={() => setImageIndex(Math.min(totalImages - 1, imageIndex + 1))}>Next</button>
-          </div>
-        </div>
-
-        <p style={{ fontSize: '16px', margin: '4px 0 16px 0' }}>
-          <strong>Image {imageIndex + 1} of {totalImages} — {loadedAnnotation ? '✓ Previously saved' : 'Not saved yet'}</strong>
+        <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: '0 0 8px 0' }}>
+          Step 3. Discoloration Annotation — Image {imageIndex + 1}
+        </h2>
+        <p style={{ fontSize: '16px', margin: '0 0 16px 0' }}>
+          <strong>{loadedAnnotation ? '✓ Previously saved — save again to create a new version' : 'Not saved yet'}</strong>
         </p>
 
         <div style={{ display: 'flex', gap: '24px', alignItems: 'flex-start' }}>
@@ -660,7 +636,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate }) {
             <button
               style={{ padding: '10px 20px', border: 'none', borderRadius: '6px', backgroundColor: '#2d6a4f', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px', opacity: saving ? 0.7 : 1 }}
               onClick={handleSaveNext} disabled={saving}>
-              {saving ? 'Saving...' : 'Save and next'}
+              {saving ? 'Saving...' : 'Save and done ✓'}
             </button>
           </div>
         </div>
@@ -713,7 +689,6 @@ function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, can
 
       if (points.length < 2) return
 
-      // Read pixel colors from ORIGINAL image (consistent with hover crosshair)
       const origCanvas = document.createElement('canvas')
       origCanvas.width = W; origCanvas.height = H
       const origCtx = origCanvas.getContext('2d')
@@ -743,7 +718,6 @@ function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, can
         return inside
       }
 
-      // Mask decision uses original colors; overlay applied to calibrated display
       const imageData = ctx.getImageData(0, 0, W, H)
       const data = imageData.data
       for (let py = 0; py < H; py++) {
