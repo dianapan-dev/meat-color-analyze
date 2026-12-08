@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { supabase } from '../supabase'
 
 const PATCHES = [
-  { name: 'White', color: '#F9F2EE', tip: 'Use this patch to set overall brightness. All RGB values should be equally high. If it looks yellowish, reduce Red gain.' },
+  { name: 'White', color: '#F9F2EE', tip: 'Use this patch to set overall brightness. All RGB values should be equally high.' },
   { name: 'Cyan', color: '#007F9F', tip: 'Use this patch to balance Green and Blue. If it looks too green, reduce Green gain. If too blue, reduce Blue gain.' },
   { name: 'Orange', color: '#DE7620', tip: 'Use this patch to check Red and Green balance. Increase Red if it looks brownish, reduce Red if it looks too yellow.' },
   { name: 'Aqua (Bluish green)', color: '#62BBA6', tip: 'Use this patch to balance Green and Blue. Increase Blue if the screen looks yellow-green, increase Green if it looks too blue, and reduce Red if it looks muddy.' },
@@ -30,7 +30,7 @@ const PATCHES = [
 
 const VISIBLE_PATCHES = new Set([
   'White', '20% Gray', '40% Gray', '60% Gray', '80% Gray', 'Black',
-  'Red', 'Pink', 'Violet', 'Dark skin'
+  'Red', 'Violet', 'Dark skin'
 ])
 
 const PATCH_SIZE = 170

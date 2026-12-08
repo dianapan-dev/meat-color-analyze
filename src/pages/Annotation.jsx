@@ -35,7 +35,7 @@ function applyCalibrationToImg(img, calibration) {
   const canvas = document.createElement('canvas')
   canvas.width = img.naturalWidth
   canvas.height = img.naturalHeight
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   ctx.drawImage(img, 0, 0)
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const data = imageData.data
@@ -68,9 +68,10 @@ function applyCalibrationToImg(img, calibration) {
 
 async function uploadImage(fileName, dataUrl) {
   const blob = dataUrlToBlob(dataUrl)
-  await supabase.storage
+  const { error } = await supabase.storage
     .from('marked-images')
     .upload(fileName, blob, { upsert: true, contentType: 'image/png' })
+  if (error) throw new Error(`Upload failed for ${fileName}: ${error.message}`)
 }
 
 function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIndex, evaluationId, onDone }) {
@@ -298,7 +299,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
     const tempCanvas = document.createElement('canvas')
     tempCanvas.width = originalImgEl.naturalWidth
     tempCanvas.height = originalImgEl.naturalHeight
-    const tctx = tempCanvas.getContext('2d')
+    const tctx = tempCanvas.getContext('2d', { willReadFrequently: true })
     tctx.drawImage(originalImgEl, 0, 0)
     const displayImg = document.getElementById('original-img')
     if (!displayImg) return
@@ -350,7 +351,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
         hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
       })
 
-      // Count ALL existing saves for this image+user to get next version
       const { count } = await supabase
         .from('annotations')
         .select('*', { count: 'exact', head: true })
@@ -359,7 +359,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
       const version = String((count || 0) + 1).padStart(2, '0')
       const fileBase = `img${currentImageIndex + 1}_${user}_${version}`
 
-      // Update only the specific evaluation row that triggered this annotation
       if (evaluationId) {
         await supabase
           .from('evaluations')
@@ -384,7 +383,6 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
         contrast: calibration?.contrast ?? 100,
       }
 
-      // Always insert a new row — each save is a new version
       const result = await supabase
         .from('annotations')
         .insert(annotationData)
@@ -407,7 +405,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
 
         const origTempCanvas = document.createElement('canvas')
         origTempCanvas.width = W; origTempCanvas.height = H
-        const origTempCtx = origTempCanvas.getContext('2d')
+        const origTempCtx = origTempCanvas.getContext('2d', { willReadFrequently: true })
         origTempCtx.drawImage(origImg, 0, 0)
         const origData = origTempCtx.getImageData(0, 0, W, H).data
 
@@ -506,7 +504,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
         await uploadImage(`${fileBase}_calibrated_masked.png`, applyGreenMask(calibImg))
 
       } catch (imgErr) {
-        // Image uploads failed but annotation was saved
+        alert('Image processing error: ' + imgErr.message)  // ← shows actual error
       }
 
       setLoadedAnnotation(result.data)

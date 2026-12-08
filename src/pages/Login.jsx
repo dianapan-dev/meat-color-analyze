@@ -16,7 +16,7 @@ function Login({ onLogin }) {
     setError('')
     try {
       const user = await loginUser(username, password)
-      onLogin(user.username)
+      onLogin(user)
     } catch (err) {
       setError('Invalid username or password.')
     }

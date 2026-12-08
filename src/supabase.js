@@ -11,12 +11,10 @@ export function getImageUrl(imageIndex) {
 }
 
 export async function loginUser(username, password) {
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .eq('username', username)
-    .eq('password', password)
-    .single()
-  if (error || !data) throw new Error('Invalid username or password.')
-  return data
+  const { data, error } = await supabase.rpc('check_login', {
+    p_username: username,
+    p_password: password
+  })
+  if (error || !data) throw new Error('Invalid username or password')
+  return username
 }
