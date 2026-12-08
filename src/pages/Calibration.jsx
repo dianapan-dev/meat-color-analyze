@@ -2,35 +2,35 @@ import { useState } from 'react'
 import { supabase } from '../supabase'
 
 const PATCHES = [
-  { name: 'White', color: '#f0f0f0', tip: 'Use this patch to set overall brightness. All RGB values should be equally high. If it looks yellowish, reduce Red gain.' },
-  { name: 'Cyan', color: '#4a9a9a', tip: 'Use this patch to balance Green and Blue. If it looks too green, reduce Green gain. If too blue, reduce Blue gain.' },
-  { name: 'Orange', color: '#c8821e', tip: 'Use this patch to check Red and Green balance. Increase Red if it looks brownish, reduce Red if it looks too yellow.' },
-  { name: 'Bluish green', color: '#4a9a7a', tip: 'Use this patch to balance Green and Blue. Increase Blue if the screen looks yellow-green, increase Green if it looks too blue, and reduce Red if it looks muddy.' },
-  { name: 'Neutral 8', color: '#aaaaaa', tip: 'This is a light gray patch. All RGB channels should be equal. If it looks tinted, adjust the gain of the dominant color downward.' },
-  { name: 'Magenta', color: '#b05080', tip: 'Use this patch to check Red and Blue balance. Increase Red if it looks too purple, increase Blue if it looks too pink.' },
-  { name: 'Purplish blue', color: '#4a4a9a', tip: 'Use this patch to check Blue. Increase Blue gain if it looks too gray, reduce Red if it looks too purple.' },
-  { name: 'Blue flower', color: '#6a6aaa', tip: 'Use this patch to fine-tune Blue and Red balance. It should look like a soft lavender-blue.' },
-  { name: 'Neutral 6.5', color: '#888888', tip: 'Medium gray patch. All RGB channels should be equal. Use it to check for color casts at mid-tones.' },
-  { name: 'Yellow', color: '#c8b428', tip: 'Use this patch to check Red and Green balance. If it looks greenish, reduce Green. If it looks orange, reduce Red.' },
-  { name: 'Moderate red', color: '#b05050', tip: 'Use this patch to calibrate Red channel. It should look like a muted brick red. Reduce Red if it looks too bright or orange.' },
-  { name: 'Foliage', color: '#3a6a28', tip: 'Use this patch to check Green channel at dark tones. Increase Green if it looks too brown, reduce if it looks too lime.' },
-  { name: 'Neutral 5', color: '#666666', tip: 'Dark gray patch. All RGB channels should be equal. Useful for checking contrast and shadow tones.' },
-  { name: 'Red', color: '#8a2828', tip: 'Use this patch to calibrate the Red channel at high saturation. It should look like a deep red. Reduce Red gain if it looks too bright.' },
-  { name: 'Purple', color: '#5a2878', tip: 'Use this patch to check Red and Blue at dark tones. It should look like a deep violet. Increase Blue if it looks too red.' },
-  { name: 'Blue sky', color: '#5a7aaa', tip: 'Use this patch to check Blue at mid-tones. It should look like a natural sky blue. Reduce Red if it looks too purple.' },
-  { name: 'Neutral 3.5', color: '#444444', tip: 'Very dark gray patch. Use this to check shadow rendering. All channels should be equal and very dark.' },
-  { name: 'Green', color: '#2a7a2a', tip: 'Use this patch to calibrate the Green channel. It should look like a natural mid-green. Reduce Green if it looks too lime or neon.' },
-  { name: 'Yellow green', color: '#7a9a28', tip: 'Use this patch to check Green and Red balance at mid-tones. If it looks too yellow, reduce Red. If too green, reduce Green gain.' },
-  { name: 'Light skin', color: '#c8a882', tip: 'Use this patch to calibrate skin tones. It should look like a warm peach-beige. Increase Red slightly if it looks too pale or gray.' },
-  { name: 'Black', color: '#1a1a1a', tip: 'Use this patch to set the black point. It should look nearly black. If it looks tinted, reduce the gain of the dominant color.' },
-  { name: 'Blue', color: '#2a2a8a', tip: 'Use this patch to calibrate the Blue channel at high saturation. It should look like a deep navy blue. Reduce Blue if it looks too bright.' },
-  { name: 'Orange yellow', color: '#c8a028', tip: 'Use this patch to check Red and Green at high brightness. It should look like a warm golden yellow. Reduce Red if it looks too orange.' },
-  { name: 'Dark skin', color: '#6a4a28', tip: 'Use this patch to calibrate dark skin tones. It should look like a warm dark brown. Increase Red slightly if it looks too gray or green.' },
+  { name: 'White', color: '#F9F2EE', tip: 'Use this patch to set overall brightness. All RGB values should be equally high. If it looks yellowish, reduce Red gain.' },
+  { name: 'Cyan', color: '#007F9F', tip: 'Use this patch to balance Green and Blue. If it looks too green, reduce Green gain. If too blue, reduce Blue gain.' },
+  { name: 'Orange', color: '#DE7620', tip: 'Use this patch to check Red and Green balance. Increase Red if it looks brownish, reduce Red if it looks too yellow.' },
+  { name: 'Aqua (Bluish green)', color: '#62BBA6', tip: 'Use this patch to balance Green and Blue. Increase Blue if the screen looks yellow-green, increase Green if it looks too blue, and reduce Red if it looks muddy.' },
+  { name: '20% Gray', color: '#CAC6C3', tip: 'This is a light gray patch. All RGB channels should be equal. If it looks tinted, adjust the gain of the dominant color downward.' },
+  { name: 'Magenta', color: '#C04B91', tip: 'Use this patch to check Red and Blue balance. Increase Red if it looks too purple, increase Blue if it looks too pink.' },
+  { name: 'Blueprint', color: '#3A589F', tip: 'Use this patch to check Blue. Increase Blue gain if it looks too gray, reduce Red if it looks too purple.' },
+  { name: 'Lavender', color: '#7E7DAE', tip: 'Use this patch to fine-tune Blue and Red balance. It should look like a soft lavender-blue.' },
+  { name: '40% Gray', color: '#A19D9A', tip: 'Medium gray patch. All RGB channels should be equal. Use it to check for color casts at mid-tones.' },
+  { name: 'Yellow', color: '#F5CD00', tip: 'Use this patch to check Red and Green balance. If it looks greenish, reduce Green. If it looks orange, reduce Red.' },
+  { name: 'Pink', color: '#C34F5F', tip: 'Use this patch to calibrate Red channel. It should look like a muted brick red. Reduce Red if it looks too bright or orange.' },
+  { name: 'Evergreen', color: '#526A3C', tip: 'Use this patch to check Green channel at dark tones. Increase Green if it looks too brown, reduce if it looks too lime.' },
+  { name: '60% Gray', color: '#7A7674', tip: 'Dark gray patch. All RGB channels should be equal. Useful for checking contrast and shadow tones.' },
+  { name: 'Red', color: '#BA1A33', tip: 'Use this patch to calibrate the Red channel at high saturation. It should look like a deep red. Reduce Red gain if it looks too bright.' },
+  { name: 'Violet', color: '#533A6A', tip: 'Use this patch to check Red and Blue at dark tones. It should look like a deep violet. Increase Blue if it looks too red.' },
+  { name: 'Steel Blue', color: '#57789B', tip: 'Use this patch to check Blue at mid-tones. It should look like a natural sky blue. Reduce Red if it looks too purple.' },
+  { name: '80% Gray', color: '#50504E', tip: 'Very dark gray patch. Use this to check shadow rendering. All channels should be equal and very dark.' },
+  { name: 'Green', color: '#399240', tip: 'Use this patch to calibrate the Green channel. It should look like a natural mid-green. Reduce Green if it looks too lime or neon.' },
+  { name: 'Apple green', color: '#9DBC36', tip: 'Use this patch to check Green and Red balance at mid-tones. If it looks too yellow, reduce Red. If too green, reduce Green gain.' },
+  { name: 'Light skin', color: '#C5917D', tip: 'Use this patch to calibrate skin tones. It should look like a warm peach-beige. Increase Red slightly if it looks too pale or gray.' },
+  { name: 'Black', color: '#2B292B', tip: 'Use this patch to set the black point. It should look nearly black. If it looks tinted, reduce the gain of the dominant color.' },
+  { name: 'Blue', color: '#193787', tip: 'Use this patch to calibrate the Blue channel at high saturation. It should look like a deep navy blue. Reduce Blue if it looks too bright.' },
+  { name: 'Sunflower', color: '#EE9E19', tip: 'Use this patch to check Red and Green at high brightness. It should look like a warm golden yellow. Reduce Red if it looks too orange.' },
+  { name: 'Dark skin', color: '#704C3C', tip: 'Use this patch to calibrate dark skin tones. It should look like a warm dark brown. Increase Red slightly if it looks too gray or green.' },
 ]
 
 const VISIBLE_PATCHES = new Set([
-  'White', 'Neutral 8', 'Neutral 6.5', 'Neutral 5', 'Neutral 3.5', 'Black',
-  'Red', 'Purple', 'Dark skin'
+  'White', '20% Gray', '40% Gray', '60% Gray', '80% Gray', 'Black',
+  'Red', 'Pink', 'Violet', 'Dark skin'
 ])
 
 const PATCH_SIZE = 170

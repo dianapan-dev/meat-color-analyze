@@ -55,6 +55,7 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
   const [inputValue, setInputValue] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
 
   useEffect(() => {
     async function loadAll() {
@@ -72,7 +73,6 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
 
       const annoSet = new Set((annoData || []).map(a => a.image_index))
       const evalMap = {}
-      // Use most recent evaluation per image (first due to descending order)
       ;(evalData || []).forEach(e => {
         if (!evalMap[e.image_index]) {
           evalMap[e.image_index] = {
@@ -138,7 +138,6 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
       local_time: localTime,
     }
 
-    // Always insert a new row
     const res = await supabase
       .from('evaluations')
       .insert(payload)
@@ -157,7 +156,7 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
       [imageIndex]: { id: newId, pct, saved: true, maskDone: false }
     }))
     setSaving(false)
-    onAnnotate(imageIndex, newId)  // ← pass the new row's id
+    onAnnotate(imageIndex, newId)
   }
 
   function handleEdit(idx) {
@@ -193,24 +192,51 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
         </div>
       </div>
 
-      <div style={{ margin: '24px', display: 'flex', gap: '24px', alignItems: 'flex-start' }}>
-        <div style={{ width: '200px', flexShrink: 0, backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #ddd', padding: '16px' }}>
-          <p style={{ fontWeight: 'bold', fontSize: '15px', margin: '0 0 12px 0', color: '#333' }}>Progress</p>
+      <div style={{ margin: '24px', display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
+
+        {/* Collapsible sidebar */}
+        <div style={{
+          flexShrink: 0, backgroundColor: '#fff', borderRadius: '12px',
+          border: '1px solid #ddd', padding: '12px',
+          width: sidebarOpen ? '175px' : '48px',
+          transition: 'width 0.2s ease', overflow: 'hidden'
+        }}>
+          <div style={{ display: 'flex', justifyContent: sidebarOpen ? 'space-between' : 'center', alignItems: 'center', marginBottom: '12px' }}>
+            {sidebarOpen && <p style={{ fontWeight: 'bold', fontSize: '15px', margin: 0, color: '#333' }}>Progress</p>}
+            <button
+              onClick={() => setSidebarOpen(prev => !prev)}
+              style={{ border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#f5f5f5', cursor: 'pointer', fontSize: '14px', padding: '2px 6px', flexShrink: 0 }}>
+              {sidebarOpen ? '◀' : '▶'}
+            </button>
+          </div>
           {Array.from({ length: totalImages }, (_, i) => {
             const status = getStatusLabel(i)
             const isActive = i === imageIndex
             return (
               <div key={i} onClick={() => setImageIndex(i)}
-                style={{ padding: '10px 12px', borderRadius: '8px', marginBottom: '6px', cursor: 'pointer',
+                style={{
+                  padding: sidebarOpen ? '8px 10px' : '8px 4px',
+                  borderRadius: '8px', marginBottom: '6px', cursor: 'pointer',
                   backgroundColor: isActive ? '#f0faf4' : '#fafafa',
-                  border: isActive ? '1.5px solid #2d6a4f' : '1px solid #eee' }}>
-                <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#333' }}>Image {i + 1}</div>
-                <div style={{ fontSize: '12px', color: status.color, marginTop: '2px' }}>{status.text}</div>
+                  border: isActive ? '1.5px solid #2d6a4f' : '1px solid #eee',
+                  textAlign: sidebarOpen ? 'left' : 'center',
+                }}>
+                {sidebarOpen ? (
+                  <>
+                    <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#333' }}>Image {i + 1}</div>
+                    <div style={{ fontSize: '12px', color: status.color, marginTop: '2px' }}>{status.text}</div>
+                  </>
+                ) : (
+                  <div style={{ fontWeight: 'bold', fontSize: '13px', color: status.color === '#2d6a4f' ? '#2d6a4f' : isActive ? '#2d6a4f' : '#666' }}>
+                    {i + 1}
+                  </div>
+                )}
               </div>
             )
           })}
         </div>
 
+        {/* Right panel */}
         <div style={{ flex: 1 }}>
           {allDone && (
             <div style={{ backgroundColor: '#f0faf4', borderRadius: '12px', border: '1px solid #b7e4c7', padding: '20px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -232,7 +258,7 @@ export default function Evaluation({ user, onLogout, onRecalibrate, calibration,
 
             <div style={{ display: 'flex', gap: '32px', alignItems: 'flex-start' }}>
               <div style={{ flexShrink: 0 }}>
-                <div style={{ width: '480px', height: '320px', backgroundColor: '#111', borderRadius: '10px', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ width: '730px', height: '380px', backgroundColor: '#111', borderRadius: '10px', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <CalibratedImage key={imageIndex} imageIndex={imageIndex} calibration={calibration} />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}>
