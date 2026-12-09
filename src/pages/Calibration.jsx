@@ -22,7 +22,7 @@ const PATCHES = [
   { name: 'Green', color: '#399240', tip: 'Use this patch to calibrate the Green channel. It should look like a natural mid-green. Reduce Green if it looks too lime or neon.' },
   { name: 'Apple green', color: '#9DBC36', tip: 'Use this patch to check Green and Red balance at mid-tones. If it looks too yellow, reduce Red. If too green, reduce Green gain.' },
   { name: 'Light skin', color: '#C5917D', tip: 'Use this patch to calibrate skin tones. It should look like a warm peach-beige. Increase Red slightly if it looks too pale or gray.' },
-  { name: 'Black', color: '#2B292B', tip: 'Use this patch to set the black point. It should look nearly black. If it looks tinted, reduce the gain of the dominant color.' },
+  { name: 'Black', color: '#2B292B', tip: 'Use this patch to set the black point. It should look nearly black. If it looks tinted, reduce the slider of the dominant color.' },
   { name: 'Blue', color: '#193787', tip: 'Use this patch to calibrate the Blue channel at high saturation. It should look like a deep navy blue. Reduce Blue if it looks too bright.' },
   { name: 'Sunflower', color: '#EE9E19', tip: 'Use this patch to check Red and Green at high brightness. It should look like a warm golden yellow. Reduce Red if it looks too orange.' },
   { name: 'Dark skin', color: '#704C3C', tip: 'Use this patch to calibrate dark skin tones. It should look like a warm dark brown. Increase Red slightly if it looks too gray or green.' },
@@ -68,6 +68,7 @@ function Calibration({ user, onLogout, onContinue, calibration }) {
   const [contrast, setContrast] = useState(calibration?.contrast ?? 100)
   const [saving, setSaving] = useState(false)
   const [selectedPatch, setSelectedPatch] = useState(null)
+  const [showInstructions, setShowInstructions] = useState(true)
 
   function handleReset() {
     setRedGain(0); setGreenGain(0); setBlueGain(0)
@@ -126,7 +127,10 @@ function Calibration({ user, onLogout, onContinue, calibration }) {
           </div>
         </div>
 
-        <div style={styles.body}>
+        {/* Main layout: patches on left, instructions+sliders on right */}
+        <div style={{ display: 'flex', gap: '32px', alignItems: 'flex-start' }}>
+
+          {/* Left — color patches */}
           <div style={{ flexShrink: 0 }}>
             <div style={{
               display: 'grid',
@@ -177,27 +181,60 @@ function Calibration({ user, onLogout, onContinue, calibration }) {
             )}
           </div>
 
-          <div style={styles.sliders}>
-            {[
-              { label: 'Red gain',   value: redGain,    set: setRedGain,    min: -50, max: 50 },
-              { label: 'Green gain', value: greenGain,  set: setGreenGain,  min: -50, max: 50 },
-              { label: 'Blue gain',  value: blueGain,   set: setBlueGain,   min: -50, max: 50 },
-              { label: 'Saturation', value: saturation, set: setSaturation, min: 0, max: 200 },
-              { label: 'Brightness', value: brightness, set: setBrightness, min: 0, max: 200 },
-              { label: 'Contrast',   value: contrast,   set: setContrast,   min: 0, max: 200 },
-            ].map(({ label, value, set, min, max }) => (
-              <div key={label} style={styles.sliderRow}>
-                <span style={styles.sliderLabel}>{label}</span>
-                <input
-                  type="range" min={min} max={max} value={value}
-                  onChange={(e) => set(Number(e.target.value))}
-                  style={styles.slider}
-                />
-                <span style={styles.sliderValue}>{value}</span>
+          {/* Right — instructions stacked above sliders */}
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '24px' }}>
+
+            {/* Collapsible instructions */}
+            <div style={{ border: '1px solid #eee', borderRadius: '8px', overflow: 'hidden' }}>
+              <div
+                onClick={() => setShowInstructions(prev => !prev)}
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', backgroundColor: '#f9f9f9', cursor: 'pointer', userSelect: 'none' }}>
+                <p style={{ fontSize: '15px', fontWeight: 'bold', margin: 0, color: '#333' }}>How to calibrate</p>
+                <span style={{ fontSize: '13px', color: '#666' }}>{showInstructions ? '▲ Hide' : '▼ Show'}</span>
               </div>
-            ))}
+              {showInstructions && (
+                <div style={{ padding: '16px', backgroundColor: '#f9f9f9', borderTop: '1px solid #eee' }}>
+                  <ol style={{ fontSize: '16px', color: '#555', margin: 0, paddingLeft: '20px', lineHeight: '2' }}>
+                    <li>Place your SpyderCHECKR 24 card flat beside your screen in the same lighting as your evaluation environment.</li>
+                    <li>Adjust <strong>Brightness</strong> until the <strong>White</strong> patch matches the physical card's white.</li>
+                    <li>Adjust <strong>Contrast</strong> until the <strong>Black</strong> patch looks nearly black with no color cast.</li>
+                    <li>Adjust <strong>Red</strong>, <strong>Green</strong>, and <strong>Blue</strong> sliders using the <strong>Gray patches</strong> . They should look neutral with no color tint. If pinkish, reduce Red. If bluish, reduce Blue.</li>
+                    <li>Once the Gray patches look neutral, check <strong>White</strong> . The white could look slightly warm (not pure white) since it matches the physical card white. Do not reduce Red to make it look more neutral.</li>
+                    <li>As a final check, verify that <strong>Red</strong>, <strong>Violet</strong>, and <strong>Dark skin</strong> look close to the physical card. These patches are for visual confirmation only. if they look slightly off, that is acceptable. Do not go back and change any sliders based on these patches.</li>
+                    <li>Click <strong>Save and continue</strong> to save your settings, or <strong>Continue</strong> to proceed without saving.</li>
+                  </ol>
+                </div>
+              )}
+            </div>
+
+            {/* Sliders */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+              {[
+                { label: 'Red gain',   value: redGain,    set: setRedGain,    min: -50, max: 50 },
+                { label: 'Green gain', value: greenGain,  set: setGreenGain,  min: -50, max: 50 },
+                { label: 'Blue gain',  value: blueGain,   set: setBlueGain,   min: -50, max: 50 },
+                { label: 'Saturation', value: saturation, set: setSaturation, min: 0, max: 200 },
+                { label: 'Brightness', value: brightness, set: setBrightness, min: 0, max: 200 },
+                { label: 'Contrast',   value: contrast,   set: setContrast,   min: 0, max: 200 },
+              ].map(({ label, value, set, min, max }) => (
+                <div key={label} style={styles.sliderRow}>
+                  <span style={styles.sliderLabel}>{label}</span>
+                  <input
+                    type="range" min={min} max={max} value={value}
+                    onChange={(e) => set(Number(e.target.value))}
+                    style={styles.slider}
+                  />
+                  <span style={styles.sliderValue}>{value}</span>
+                </div>
+              ))}
+            </div>
+
           </div>
+          {/* End right column */}
+
         </div>
+        {/* End main layout */}
+
       </div>
     </div>
   )
@@ -218,8 +255,6 @@ const styles = {
   cardButtons: { display: 'flex', gap: '10px', flexShrink: 0 },
   outlineBtn: { padding: '10px 20px', border: '1px solid #ccc', borderRadius: '6px', backgroundColor: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' },
   greenBtn: { padding: '10px 20px', border: 'none', borderRadius: '6px', backgroundColor: '#2d6a4f', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '16px' },
-  body: { display: 'flex', gap: '32px', alignItems: 'flex-start' },
-  sliders: { flex: 1, display: 'flex', flexDirection: 'column', gap: '64px', justifyContent: 'center' },
   sliderRow: { display: 'flex', alignItems: 'center', gap: '16px' },
   sliderLabel: { width: '130px', fontSize: '17px' },
   slider: { flex: 1, accentColor: '#8b2020', height: '8px' },

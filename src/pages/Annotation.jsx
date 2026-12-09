@@ -74,6 +74,26 @@ async function uploadImage(fileName, dataUrl) {
   if (error) throw new Error(`Upload failed for ${fileName}: ${error.message}`)
 }
 
+// Shared helper: given a container rect and original image dimensions,
+// compute the actual displayed image rect (accounting for objectFit:contain)
+function getContainRect(rect, imgW, imgH) {
+  const containerW = rect.width
+  const containerH = rect.height
+  const containerRatio = containerW / containerH
+  const imgRatio = imgW / imgH
+  let displayW, displayH
+  if (imgRatio > containerRatio) {
+    displayW = containerW
+    displayH = containerW / imgRatio
+  } else {
+    displayH = containerH
+    displayW = containerH * imgRatio
+  }
+  const offsetX = (containerW - displayW) / 2
+  const offsetY = (containerH - displayH) / 2
+  return { displayW, displayH, offsetX, offsetY }
+}
+
 function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIndex, evaluationId, onDone }) {
   const [imageIndex] = useState(initialImageIndex ?? 0)
   const [points, setPoints] = useState([])
@@ -90,6 +110,8 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
   const [windowWidth, setWindowWidth] = useState(window.innerWidth)
   const matrixRef = useRef(null)
   const overlayRef = useRef(null)
+  const tempCanvasRef = useRef(null)
+  const tempCtxRef = useRef(null)
 
   const CARD_W = windowWidth - 48
   const IMAGE_W = Math.round(CARD_W * 0.43)
@@ -106,6 +128,8 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
     setImageError(false)
     setPoints([])
     setLoadedAnnotation(null)
+    tempCanvasRef.current = null
+    tempCtxRef.current = null
 
     async function loadAnnotation() {
       try {
@@ -153,6 +177,14 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
     img.onload = () => {
       setOriginalImgEl(img)
       setCalibratedImage(applyCalibrationToImg(img, calibration))
+      // Pre-build temp canvas once for fast hover reads
+      const tc = document.createElement('canvas')
+      tc.width = img.naturalWidth
+      tc.height = img.naturalHeight
+      const tctx = tc.getContext('2d', { willReadFrequently: true })
+      tctx.drawImage(img, 0, 0)
+      tempCanvasRef.current = tc
+      tempCtxRef.current = tctx
     }
     img.onerror = () => setImageError(true)
     img.src = currentImage
@@ -294,18 +326,31 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
     }
   }, [draggingIndex, CANVAS_W, CANVAS_H])
 
-  function handleImageHover(e) {
-    if (!originalImgEl) return
-    const tempCanvas = document.createElement('canvas')
-    tempCanvas.width = originalImgEl.naturalWidth
-    tempCanvas.height = originalImgEl.naturalHeight
-    const tctx = tempCanvas.getContext('2d', { willReadFrequently: true })
-    tctx.drawImage(originalImgEl, 0, 0)
-    const displayImg = document.getElementById('original-img')
-    if (!displayImg) return
-    const rect = displayImg.getBoundingClientRect()
-    const px = Math.floor((e.clientX - rect.left) * (originalImgEl.naturalWidth / rect.width))
-    const py = Math.floor((e.clientY - rect.top) * (originalImgEl.naturalHeight / rect.height))
+  // Works for both original-img (<img> element) and marked-img-container (<div>)
+  // Both are IMAGE_W x IMAGE_H containers holding the same image content
+  function handleImageHover(e, containerId = 'original-img') {
+    const tctx = tempCtxRef.current
+    const imgEl = originalImgEl
+    if (!tctx || !imgEl) return
+
+    const container = document.getElementById(containerId)
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+
+    // Account for objectFit:contain black bars
+    const { displayW, displayH, offsetX, offsetY } = getContainRect(rect, imgEl.naturalWidth, imgEl.naturalHeight)
+
+    const relX = e.clientX - rect.left - offsetX
+    const relY = e.clientY - rect.top - offsetY
+
+    if (relX < 0 || relY < 0 || relX > displayW || relY > displayH) {
+      setHoverPos(null)
+      return
+    }
+
+    const px = Math.floor(relX * (imgEl.naturalWidth / displayW))
+    const py = Math.floor(relY * (imgEl.naturalHeight / displayH))
+
     try {
       const pixel = tctx.getImageData(px, py, 1, 1).data
       const r = pixel[0], g = pixel[1], b = pixel[2], a = pixel[3]
@@ -504,7 +549,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
         await uploadImage(`${fileBase}_calibrated_masked.png`, applyGreenMask(calibImg))
 
       } catch (imgErr) {
-        alert('Image processing error: ' + imgErr.message)  // ← shows actual error
+        alert('Image processing error: ' + imgErr.message)
       }
 
       setLoadedAnnotation(result.data)
@@ -545,25 +590,34 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
         <div style={{ display: 'flex', gap: '24px', alignItems: 'flex-start' }}>
           <div style={{ flexShrink: 0, width: `${IMAGE_W}px`, display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <p style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px 0' }}>Original</p>
-            <div style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            <div
+              id="original-img"
+              style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: calibratedImage && !imageError ? 'crosshair' : 'default' }}
+              onMouseMove={e => handleImageHover(e, 'original-img')}
+              onMouseLeave={handleImageLeave}
+            >
               {imageError
                 ? <p style={{ color: '#888', fontSize: '14px', textAlign: 'center', padding: '8px' }}>
                     Image not found.<br/>Upload {imageIndex + 1}.jpg to Supabase.
                   </p>
                 : calibratedImage
-                  ? <img id="original-img" src={calibratedImage} alt="original"
-                      style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'crosshair' }}
-                      onMouseMove={handleImageHover} onMouseLeave={handleImageLeave} />
+                  ? <img src={calibratedImage} alt="original"
+                      style={{ width: '100%', height: '100%', objectFit: 'contain', pointerEvents: 'none' }} />
                   : <p style={{ color: '#888', fontSize: '16px' }}>Loading...</p>
               }
             </div>
 
             <p style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px 0' }}>Marked result</p>
-            <div style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              {calibratedImage && !imageError
+            <div
+              id="marked-img-container"
+              style={{ width: `${IMAGE_W}px`, height: `${IMAGE_H}px`, backgroundColor: '#111', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: calibratedImage && originalImgEl && !imageError ? 'crosshair' : 'default' }}
+              onMouseMove={e => handleImageHover(e, 'marked-img-container')}
+              onMouseLeave={handleImageLeave}
+            >
+              {calibratedImage && originalImgEl && !imageError
                 ? <MarkedImage
                     src={calibratedImage}
-                    originalSrc={currentImage}
+                    originalImgEl={originalImgEl}
                     points={points}
                     markSide={markSide}
                     opacity={opacity}
@@ -579,7 +633,7 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ fontSize: '17px', color: '#444', marginBottom: '25px', lineHeight: '1.4' }}>
               Freshness matrix:<br/>
-              Move your mouse in the original image to see the color scope to this image.<br/>
+              Move your mouse in the original or marked image to see the color scope to this image.<br/>
               Click to add points in the matrix and drag freely to form polygon as discolored area.<br/>
             </p>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '34px' }}>
@@ -661,23 +715,17 @@ function Annotation({ user, onLogout, calibration, onRecalibrate, initialImageIn
   )
 }
 
-function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, canvasH, matrixData }) {
+function MarkedImage({ src, originalImgEl, points, markSide, opacity, canvasW, canvasH, matrixData }) {
   const canvasRef = useRef(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !originalImgEl) return
     const ctx = canvas.getContext('2d')
 
     const displayImg = new Image()
-    const origImg = new Image()
     displayImg.crossOrigin = 'anonymous'
-    origImg.crossOrigin = 'anonymous'
-
-    Promise.all([
-      new Promise(r => { displayImg.onload = r; displayImg.src = src }),
-      new Promise(r => { origImg.onload = r; origImg.src = originalSrc })
-    ]).then(() => {
+    displayImg.onload = () => {
       const W = displayImg.naturalWidth
       const H = displayImg.naturalHeight
       canvas.width = W
@@ -687,22 +735,15 @@ function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, can
 
       if (points.length < 2) return
 
+      // Use the already-loaded original image element for mask decisions
       const origCanvas = document.createElement('canvas')
       origCanvas.width = W; origCanvas.height = H
-      const origCtx = origCanvas.getContext('2d')
-      origCtx.drawImage(origImg, 0, 0)
+      const origCtx = origCanvas.getContext('2d', { willReadFrequently: true })
+      origCtx.drawImage(originalImgEl, 0, 0)
       const origData = origCtx.getImageData(0, 0, W, H).data
 
       const { x_min, x_max, y_min, y_max } = matrixData
       const hull = sortByAngle(points)
-
-      function pixelToCanvasCoord(r, g, b) {
-        const redness = r - g
-        const darkness = 255 - r
-        const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
-        const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
-        return { cx, cy }
-      }
 
       function pointInPolygon(cx, cy) {
         let inside = false
@@ -721,10 +762,12 @@ function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, can
       for (let py = 0; py < H; py++) {
         for (let px = 0; px < W; px++) {
           const idx = (py * W + px) * 4
-          const a = data[idx + 3]
-          const r = origData[idx], g = origData[idx+1], b = origData[idx+2]
+          const r = origData[idx], g = origData[idx+1], b = origData[idx+2], a = origData[idx+3]
           if (a < 10 || (r < 15 && g < 15 && b < 15)) continue
-          const { cx, cy } = pixelToCanvasCoord(r, g, b)
+          const redness = r - g
+          const darkness = 255 - r
+          const cx = ((redness - x_min) / (x_max - x_min)) * canvasW
+          const cy = ((y_max - darkness) / (y_max - y_min)) * canvasH
           const inside = pointInPolygon(cx, cy)
           const onMarkedSide = markSide === 'above' ? inside : !inside
           if (onMarkedSide) {
@@ -736,10 +779,11 @@ function MarkedImage({ src, originalSrc, points, markSide, opacity, canvasW, can
         }
       }
       ctx.putImageData(imageData, 0, 0)
-    })
-  }, [src, originalSrc, points, markSide, opacity])
+    }
+    displayImg.src = src
+  }, [src, originalImgEl, points, markSide, opacity])
 
-  return <canvas ref={canvasRef} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+  return <canvas ref={canvasRef} style={{ width: '100%', height: '100%', objectFit: 'contain', pointerEvents: 'none' }} />
 }
 
 export default Annotation
