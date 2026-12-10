@@ -2,35 +2,35 @@ import { useState } from 'react'
 import { supabase } from '../supabase'
 
 const PATCHES = [
-  { name: 'White', color: '#F9F2EE', tip: 'Use this patch to set overall brightness. All RGB values should be equally high.' },
-  { name: 'Cyan', color: '#007F9F', tip: 'Use this patch to balance Green and Blue. If it looks too green, reduce Green gain. If too blue, reduce Blue gain.' },
-  { name: 'Orange', color: '#DE7620', tip: 'Use this patch to check Red and Green balance. Increase Red if it looks brownish, reduce Red if it looks too yellow.' },
-  { name: 'Aqua (Bluish green)', color: '#62BBA6', tip: 'Use this patch to balance Green and Blue. Increase Blue if the screen looks yellow-green, increase Green if it looks too blue, and reduce Red if it looks muddy.' },
-  { name: '20% Gray', color: '#CAC6C3', tip: 'This is a light gray patch. All RGB channels should be equal. If it looks tinted, adjust the gain of the dominant color downward.' },
-  { name: 'Magenta', color: '#C04B91', tip: 'Use this patch to check Red and Blue balance. Increase Red if it looks too purple, increase Blue if it looks too pink.' },
-  { name: 'Blueprint', color: '#3A589F', tip: 'Use this patch to check Blue. Increase Blue gain if it looks too gray, reduce Red if it looks too purple.' },
-  { name: 'Lavender', color: '#7E7DAE', tip: 'Use this patch to fine-tune Blue and Red balance. It should look like a soft lavender-blue.' },
-  { name: '40% Gray', color: '#A19D9A', tip: 'Medium gray patch. All RGB channels should be equal. Use it to check for color casts at mid-tones.' },
-  { name: 'Yellow', color: '#F5CD00', tip: 'Use this patch to check Red and Green balance. If it looks greenish, reduce Green. If it looks orange, reduce Red.' },
-  { name: 'Pink', color: '#C34F5F', tip: 'Use this patch to calibrate Red channel. It should look like a muted brick red. Reduce Red if it looks too bright or orange.' },
-  { name: 'Evergreen', color: '#526A3C', tip: 'Use this patch to check Green channel at dark tones. Increase Green if it looks too brown, reduce if it looks too lime.' },
-  { name: '60% Gray', color: '#7A7674', tip: 'Dark gray patch. All RGB channels should be equal. Useful for checking contrast and shadow tones.' },
-  { name: 'Red', color: '#BA1A33', tip: 'Use this patch to calibrate the Red channel at high saturation. It should look like a deep red. Reduce Red gain if it looks too bright.' },
-  { name: 'Violet', color: '#533A6A', tip: 'Use this patch to check Red and Blue at dark tones. It should look like a deep violet. Increase Blue if it looks too red.' },
-  { name: 'Steel Blue', color: '#57789B', tip: 'Use this patch to check Blue at mid-tones. It should look like a natural sky blue. Reduce Red if it looks too purple.' },
-  { name: '80% Gray', color: '#50504E', tip: 'Very dark gray patch. Use this to check shadow rendering. All channels should be equal and very dark.' },
-  { name: 'Green', color: '#399240', tip: 'Use this patch to calibrate the Green channel. It should look like a natural mid-green. Reduce Green if it looks too lime or neon.' },
-  { name: 'Apple green', color: '#9DBC36', tip: 'Use this patch to check Green and Red balance at mid-tones. If it looks too yellow, reduce Red. If too green, reduce Green gain.' },
-  { name: 'Light skin', color: '#C5917D', tip: 'Use this patch to calibrate skin tones. It should look like a warm peach-beige. Increase Red slightly if it looks too pale or gray.' },
-  { name: 'Black', color: '#2B292B', tip: 'Use this patch to set the black point. It should look nearly black. If it looks tinted, reduce the slider of the dominant color.' },
-  { name: 'Blue', color: '#193787', tip: 'Use this patch to calibrate the Blue channel at high saturation. It should look like a deep navy blue. Reduce Blue if it looks too bright.' },
-  { name: 'Sunflower', color: '#EE9E19', tip: 'Use this patch to check Red and Green at high brightness. It should look like a warm golden yellow. Reduce Red if it looks too orange.' },
-  { name: 'Dark skin', color: '#704C3C', tip: 'Use this patch to calibrate dark skin tones. It should look like a warm dark brown. Increase Red slightly if it looks too gray or green.' },
+  { name: 'White', color: '#F9F2EE', tip: 'Use this to set Brightness only. It should match the brightness of the physical white patch. It may appear slightly warm — this is normal. Do not adjust RGB sliders based on this patch.' },
+  { name: 'Cyan', color: '#007F9F', tip: 'Visual confirmation only. It should look like a balanced blue-green matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Orange', color: '#DE7620', tip: 'Visual confirmation only. It should look like a warm, saturated orange matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Aqua (Bluish green)', color: '#62BBA6', tip: 'Visual confirmation only. It should look like a soft teal matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: '20% Gray', color: '#CAC6C3', tip: 'Primary calibration reference. This light gray patch should look neutral with no color tint. If it looks pinkish or reddish, reduce Red gain. If it looks greenish, reduce Green gain. If it looks bluish, reduce Blue gain.' },
+  { name: 'Magenta', color: '#C04B91', tip: 'Visual confirmation only. It should look like a vivid pink-purple matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Blueprint', color: '#3A589F', tip: 'Visual confirmation only. It should look like a medium-dark blue matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Lavender', color: '#7E7DAE', tip: 'Visual confirmation only. It should look like a soft muted blue-purple matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: '40% Gray', color: '#A19D9A', tip: 'Primary calibration reference. This medium gray patch should look perfectly neutral with no color tint. If it looks pinkish, reduce Red gain. If it looks greenish, reduce Green gain. If it looks bluish, reduce Blue gain.' },
+  { name: 'Yellow', color: '#F5CD00', tip: 'Visual confirmation only. It should look like a pure bright yellow matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Pink', color: '#C34F5F', tip: 'Visual confirmation only. It should look like a muted brick red-pink matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Evergreen', color: '#526A3C', tip: 'Visual confirmation only. It should look like a dark forest green matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: '60% Gray', color: '#7A7674', tip: 'Primary calibration reference. This dark gray patch should look neutral with no color tint. If it looks reddish, reduce Red gain. If it looks greenish, reduce Green gain. If it looks bluish, reduce Blue gain.' },
+  { name: 'Red', color: '#BA1A33', tip: 'Visual confirmation only. It should look like a deep saturated red matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Violet', color: '#533A6A', tip: 'Visual confirmation only. It should look like a deep dark purple matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Steel Blue', color: '#57789B', tip: 'Visual confirmation only. It should look like a natural medium sky blue matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: '80% Gray', color: '#50504E', tip: 'Primary calibration reference. This very dark gray patch should look nearly black with no color tint. If it looks reddish, reduce Red gain. If it looks greenish, reduce Green gain. If it looks bluish, reduce Blue gain.' },
+  { name: 'Green', color: '#399240', tip: 'Visual confirmation only. It should look like a natural mid-tone green matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Apple green', color: '#9DBC36', tip: 'Visual confirmation only. It should look like a fresh yellow-green matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Light skin', color: '#C5917D', tip: 'Visual confirmation only. It should look like a warm peach-beige matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Black', color: '#2B292B', tip: 'Use this to set Contrast only. It should look nearly black matching the physical black patch. Do not adjust RGB sliders based on this patch.' },
+  { name: 'Blue', color: '#193787', tip: 'Visual confirmation only. It should look like a deep navy blue matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Sunflower', color: '#EE9E19', tip: 'Visual confirmation only. It should look like a warm golden yellow matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
+  { name: 'Dark skin', color: '#704C3C', tip: 'Visual confirmation only. It should look like a warm dark brown matching the physical card. If it looks off, go back and re-adjust using the Gray patches.' },
 ]
 
 const VISIBLE_PATCHES = new Set([
   'White', '20% Gray', '40% Gray', '60% Gray', '80% Gray', 'Black',
-  'Red', 'Violet', 'Dark skin'
+//  'Red', 'Violet', 'Dark skin'
 ])
 
 const PATCH_SIZE = 170
@@ -198,9 +198,8 @@ function Calibration({ user, onLogout, onContinue, calibration }) {
                     <li>Place your SpyderCHECKR 24 card flat beside your screen in the same lighting as your evaluation environment.</li>
                     <li>Adjust <strong>Brightness</strong> until the <strong>White</strong> patch matches the physical card's white.</li>
                     <li>Adjust <strong>Contrast</strong> until the <strong>Black</strong> patch looks nearly black with no color cast.</li>
-                    <li>Adjust <strong>Red</strong>, <strong>Green</strong>, and <strong>Blue</strong> sliders using the <strong>Gray patches</strong> . They should look neutral with no color tint. If pinkish, reduce Red. If bluish, reduce Blue.</li>
-                    <li>Once the Gray patches look neutral, check <strong>White</strong> . The white could look slightly warm (not pure white) since it matches the physical card white. Do not reduce Red to make it look more neutral.</li>
-                    <li>As a final check, verify that <strong>Red</strong>, <strong>Violet</strong>, and <strong>Dark skin</strong> look close to the physical card. These patches are for visual confirmation only. if they look slightly off, that is acceptable. Do not go back and change any sliders based on these patches.</li>
+                    <li>Adjust <strong>Red</strong>, <strong>Green</strong>, and <strong>Blue</strong> sliders using the <strong>Gray patches</strong>. They should look neutral with no color tint.</li>
+                    <li>Once the Gray patches look neutral, the white could look slightly warm (not pure white) since it matches the physical card white. Do not reduce Red to make it look more neutral.</li>
                     <li>Click <strong>Save and continue</strong> to save your settings, or <strong>Continue</strong> to proceed without saving.</li>
                   </ol>
                 </div>
